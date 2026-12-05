@@ -1,0 +1,18 @@
+repository	included	reason	url
+jatinchowdhury18/AnalogTapeModel	no	Эмуляция ленты, эффект	https://github.com/jatinchowdhury18/AnalogTapeModel
+reales/OB-Xd	no	Аналоговый синтезатор, в текущем README не подтверждён язык ядра	https://github.com/reales/OB-Xd
+mtzvfilm/PRO8	yes	C++17, полифонический синтезатор PRO-800	https://github.com/mtzvfilm/PRO8
+maurocosentino/lupex-analog-delay	no	Задержка BBD, эффект	https://github.com/maurocosentino/lupex-analog-delay
+yasuyuki-baba/synth1x	yes	C++20 и iPlug2, субтрактивный синтезатор	https://github.com/yasuyuki-baba/synth1x
+CristianMoresi/DSPark	no	Библиотека DSP	https://github.com/CristianMoresi/DSPark
+AnClark/Minaton-XT	yes	C++17 и DPF, монофонический синтезатор	https://github.com/AnClark/Minaton-XT
+sq8l-revival/SQ8L	no	Гибридный SQ-80, отдельный случай	https://github.com/sq8l-revival/SQ8L
+reillypascal/RSAlgorithmicVerb	no	Алгоритмический ревербератор	https://github.com/reillypascal/RSAlgorithmicVerb
+Hornfisk/squelchbox	yes	Rust и NIH-plug, басовый синтезатор	https://github.com/Hornfisk/squelchbox
+mo0kid/DW-303	yes	Rust и RAVET, басовый синтезатор	https://github.com/mo0kid/DW-303
+ajmwagar/pedalkernel	no	Движок обработки гитарных цепей	https://github.com/ajmwagar/pedalkernel
+tehguitarist/Obsidian-B7000	no	Эмуляция предусилителя, эффект	https://github.com/tehguitarist/Obsidian-B7000
+tehguitarist/NoAmp-Low-Rider-DI	no	Эмуляция DI, эффект	https://github.com/tehguitarist/NoAmp-Low-Rider-DI
+yonie/WetCompressor	no	Компрессор, эффект	https://github.com/yonie/WetCompressor
+yonie/WetEQ	no	Эквалайзер, эффект	https://github.com/yonie/WetEQ
+Hanamauer/HanaGuitar	no	Физическая модель электрогитары	https://github.com/Hanamauer/HanaGuitar

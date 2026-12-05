@@ -1,0 +1,7 @@
+@echo off
+setlocal
+cd /d "%~dp0" || exit /b 1
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop';try { $rel='Stars.vst3\Contents\x86_64-win\Stars.vst3'; $src=Join-Path (Get-Location) $rel; if(![IO.File]::Exists($src)){$src=Join-Path (Get-Location) ('Dist\'+$rel)}; if(![IO.File]::Exists($src)){throw 'Extract Stars-Windows-x64.zip in full.'}; $root=Join-Path $env:CommonProgramW6432 'VST3'; $dest=Join-Path $root $rel; if(Test-Path -LiteralPath (Join-Path $root 'Prism.vst3')){throw 'Prism is installed. Use the suite upgrade to avoid duplicate IDs.'}; function digest($path){$sha=[Security.Cryptography.SHA256]::Create();try{return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-','')}finally{$sha.Dispose()}}; $hash=digest $src; if($hash -ne '07b92f4dfffe03d7249c45e45b137eb6cb1fa0cb209e512a67436b17a0003284'){throw 'Incorrect Stars checksum.'}; if([IO.File]::Exists($dest) -and (digest $dest) -eq $hash){Write-Host 'Stars is already installed.';exit 0};if(Test-Path -LiteralPath (Join-Path $root 'Stars.vst3')){throw 'A different Stars.vst3 already exists. Nothing replaced.'};[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))|Out-Null;[IO.File]::Copy($src,$dest,$false);if((digest $dest) -ne $hash){throw 'Verification failed.'};Write-Host 'Installed KillingCNS Stars to' $dest;Write-Host 'FL Studio - Options - Manage plugins - Find installed plugins.'}catch{Write-Host $_.Exception.Message;exit 1}"
+set "result=%errorlevel%"
+pause
+exit /b %result%

@@ -1,0 +1,131 @@
+{
+  "Pigments": {
+    "files": 618,
+    "parsed": 618,
+    "type_in_title": 113,
+    "types": {
+      "Bass": 108,
+      "Pad": 114,
+      "Lead": 67,
+      "Sequence": 126,
+      "Keys": 85,
+      "SFX": 51,
+      "Brass": 11,
+      "Organ": 25,
+      "Strings": 8,
+      "Percussion": 21,
+      "": 2
+    },
+    "top_tags": [
+      [
+        "Reverb",
+        310
+      ],
+      [
+        "Bright",
+        286
+      ],
+      [
+        "Evolving",
+        256
+      ],
+      [
+        "Digital",
+        247
+      ],
+      [
+        "Ambient",
+        231
+      ],
+      [
+        "Delay",
+        218
+      ],
+      [
+        "Simple",
+        204
+      ],
+      [
+        "Soundtrack",
+        202
+      ],
+      [
+        "Filtered",
+        193
+      ],
+      [
+        "Hard",
+        160
+      ],
+      [
+        "Techno",
+        155
+      ],
+      [
+        "Dark",
+        153
+      ],
+      [
+        "Complex",
+        142
+      ],
+      [
+        "Soft",
+        137
+      ],
+      [
+        "House",
+        133
+      ]
+    ]
+  },
+  "Pro-C 2": {
+    "files": 109,
+    "folders": {
+      "Bass": 6,
+      ".": 2,
+      "Drums": 41,
+      "Guitar": 2,
+      "Mastering": 28,
+      "Mixbus": 6,
+      "Piano": 3,
+      "Special": 10,
+      "Vocals": 11
+    },
+    "fc2p46": 108,
+    "variable_slots": 41
+  },
+  "Pro-Q 4": {
+    "files": 164,
+    "folders": {
+      "Aces": 9,
+      "Bass": 11,
+      "Brass": 2,
+      ".": 2,
+      "Drums": 54,
+      "Guitar": 12,
+      "Keys": 5,
+      "Mixbus": 20,
+      "Sends": 4,
+      "Strings": 2,
+      "Surround": 4,
+      "Synth": 6,
+      "Templates": 3,
+      "Utility": 21,
+      "Vocals": 9
+    }
+  },
+  "Pro-R 2": {
+    "files": 274,
+    "folders": {
+      "_1 Ambience": 39,
+      "_2 Small": 55,
+      "_3 Medium": 59,
+      "_4 Large": 68,
+      "_5 Very Large": 25,
+      "_6 Gated": 11,
+      ".": 2,
+      "Tempo Synced": 15
+    }
+  }
+}

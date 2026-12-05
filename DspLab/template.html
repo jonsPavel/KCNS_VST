@@ -1,0 +1,66 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AiVST • C++ и Rust в аудиопотоке</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#101519;color:#e6eff2;font:16px/1.55 system-ui;max-width:1110px;padding:32px 5% 80px}h1{font-size:clamp(30px,5vw,60px);letter-spacing:-.04em;line-height:1.05;margin:.5em 0}h2{font-size:25px;letter-spacing:-.02em;margin:36px 0 12px}h3{font-size:18px}p,li{max-width:87ch}p,small,li{color:#b8c9d0}b,strong{color:white}a,.c{color:#6de3cf}.r{color:#ffb77c}.h{color:#c7abff}label{display:inline-block;margin:8px 16px 8px 0;color:#c9d7de;font-size:14px}select{display:block;margin-top:5px;border:1px solid #425867;border-radius:7px;background:#19252d;color:white;font:inherit;padding:8px 14px}section{border-top:1px solid #344149;margin-top:26px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.card{padding:16px;background:#19232a;border-radius:10px}.card b{font-size:26px;display:block;font-variant-numeric:tabular-nums}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:9px 8px;border-bottom:1px solid #2c3c44}td:first-child,th:first-child{text-align:left}th{color:#b8c9d0;font-weight:500}td i{display:block;height:3px;margin:4px 0 0 auto;background:currentColor}summary{cursor:pointer;color:#89ddcf}details{margin:18px 0}code{color:#b9dfed}header{font:13px monospace;letter-spacing:.08em;color:#6de3cf}.note{border-left:3px solid #6de3cf;padding:2px 16px}a{text-underline-offset:3px} @media print{body{background:white;color:#111}*{color:#111!important}.card{background:#eee}}
+</style>
+<header>AiVST　/　DSP LAB　　01　　WINDOWS × AVX2</header>
+<h1>C++ и Rust в аудиопотоке</h1>
+<p id="machine"></p>
+<p class="note">Какой резерв даёт замена алгоритма? Сравни исходный FIR с его блочной версией. Оба фильтра используют те же 64 коэффициента и одинаковый порядок суммирования. Вторая версия обрабатывает сразу восемь соседних отсчётов и убирает сдвиг истории с каждого шага.</p>
+<label>Кадров в блоке<select id="frames"><option>64</option><option selected>128</option><option>512</option></select></label>
+<label>Число повторов цепочки<select id="copies"><option>1</option><option selected>16</option></select></label>
+<label>Метрика таблицы<select id="metric"><option value="p50_us">Медиана</option><option value="p95_us">p95</option><option value="p99_us">p99</option><option value="max_us">Максимум</option><option value="mean_us">Среднее</option></select></label>
+<label>Бюджет по частоте<select id="rate"><option>48000</option><option>96000</option></select></label>
+<div class="grid" id="cards"></div>
+<h2>Время на весь блок, мкс</h2>
+<div class="scroll"><table><thead><tr><th>Задача</th><th class="c">C++</th><th class="r">Rust</th><th class="h">Гибрид</th></tr></thead><tbody id="results"></tbody></table></div>
+<p><small>Длина полосы показывает время относительно самой медленной реализации в этой строке. Меньше — быстрее. Прочерк означает, что этот вариант не тестировался. При шаге таймера 0,1 мкс значения около нуля не позволяют ранжировать реализации.</small></p>
+<h2>Успевает ли оптимизированная цепочка?</h2>
+<p id="budget"></p><div class="scroll"><table><thead><tr><th>Стек</th><th>p50, мкс</th><th>p99, мкс</th><th>Доля срока p99</th><th>Пик, мкс</th><th>Опоздания / 6000</th></tr></thead><tbody id="deadline"></tbody></table></div>
+<p>p99 показывает время, в которое уложились 99% блоков одного прогона. В таблице указана медиана трёх таких значений. Пик — худший блок за три прогона. Частота 96 кГц меняет только срок. Коэффициенты и входной сигнал соответствуют тесту 48 кГц. Это однопоточная имитация без аудиодрайвера, редактора, MIDI и планировщика DAW. Доля срока не равна загрузке всех ядер.</p>
+<h2>Память для 256 экземпляров</h2>
+<div class="scroll"><table><thead><tr><th>Задача</th><th>Состояние одного, Б</th><th>C++, КиБ</th><th>Rust, КиБ</th><th>Гибрид, КиБ</th></tr></thead><tbody id="memory"></tbody></table></div>
+<p>В последних трёх столбцах показан прирост Private Bytes процесса после прогрева и создания 256 экземпляров, медиана трёх отдельных запусков. Хост и распределитель памяти общие. Это объём выделенной приватной памяти, который может отличаться от физически занятой ОЗУ. Состояние учитывает только постоянные данные DSP. Код, стек, интерфейс и память DAW в него не входят.</p>
+<section><h2>Как выбрать архитектуру</h2>
+<p><b>Для первого VST3 под Windows</b> я бы начал с C++ и JUCE, оставив DSP отдельным модулем. Если задача целиком укладывается в Rust и его обвязка проходит проверку в целевой DAW, можно собрать весь плагин на Rust. Вторая система сборки оправдана, когда конкретный модуль даёт измеримую пользу или уже существует в готовом виде.</p>
+<ul>
+<li><a href="https://github.com/steinbergmedia/vst3sdk">Steinberg SDK</a> даёт прямой доступ к VST3. <a href="https://github.com/juce-framework/JUCE">JUCE</a> объединяет редактор, параметры, форматы VST3, AU, AAX, LV2 и самостоятельное приложение. Условия лицензирования SDK и JUCE различаются.</li>
+<li><a href="https://github.com/coupler-rs/vst3-rs">vst3-rs</a> даёт низкоуровневый доступ к интерфейсам VST3 через unsafe. <a href="https://github.com/truce-audio/truce">Truce</a> заявляет VST3, CLAP, AU и AAX. Проверяй конкретные версии SDK, совместимость редактора, сохранение состояния, автоматизацию и поддержку шины сайдчейна. В безопасной части Rust компилятор предотвращает ряд ошибок владения памятью, но не контролирует срок обработки.</li>
+<li><b>Гибрид.</b> Здесь хост C++ вызывает через C ABI статически собранные функции C++ или Rust. В гибриде Rust выполняет сатурацию и FIR, C++ выполняет остальные эффекты. Один вызов на узел и блок, общие буферы, без копирования на границе. Не передавать контейнеры языка и владение чужой памятью. Исключения и panic должны оставаться внутри модуля. См. <a href="https://doc.rust-lang.org/nomicon/ffi.html">Rust FFI</a>. Даже panic=abort может завершить весь хост.</li>
+<li><b>Что ограничивает DAW.</b> В <a href="https://help.ableton.com/hc/en-us/articles/209067649-Multi-core-CPU-handling">Ableton Live</a> независимые ветви могут выполняться параллельно. При сведении ветвей мастер ждёт результаты. Длинная цепочка вокала, сайдчейн или перегруженная мастер-шина способны исчерпать срок блока. Отдельно измеряй задержку самого алгоритма, например lookahead.</li></ul>
+<h2>Сравнение библиотек и внешних данных</h2>
+<p><a href="https://github.com/postcraft7/fourier-circuit-lab">Авторский тест Newton8</a> на Ryzen 7 5825U даёт для прямой вещественной FFT 1024 f32 медианы 0,474 мкс у Newton8, 0,568 у FFTW и 0,817 у RealFFT. В отдельной задаче с 32 каналами, FFT 2048, шагом 512 и обработкой f64 на Windows у FFTW медиана 432,05 мкс и p99 611 мкс, у Newton8 — 443,60 и 588,40. Выбор меняется в зависимости от метрики. Эти данные получены авторами на другом стенде. В локальных тестах ниже уровня VST использованы собственные ядра.</p>
+<ul><li>Для C++ сравнивать <a href="https://github.com/kfrlib/kfr">KFR</a> и JUCE DSP с собственной реализацией. <a href="https://docs.juce.com/master/classjuce_1_1dsp_1_1Convolution.html">JUCE</a> предлагает рассматривать частотную свёртку примерно от 64 коэффициентов. Проверять размер импульса, задержку и цену разбивки на части.</li>
+<li>Для Rust сравнивать <a href="https://docs.rs/realfft/latest/realfft/">RealFFT</a> на вещественном сигнале и <a href="https://docs.rs/rustfft/latest/rustfft/trait.Fft.html">RustFFT</a>. Создавать планы заранее, для RustFFT применять process_with_scratch с подготовленным буфером. Обычный process выделяет память.</li></ul>
+<h2>Как изучать звучание известного прибора</h2>
+<p>Авторы <a href="https://github.com/storytold/craft-anything">Craft Anything</a> подтверждают Rust в движке инструмента. Стек создаваемого проекта выбирается отдельно. Для изучения устройства аудиографа ближе их <a href="https://github.com/storytold/soundcraft">SoundCraft</a>, DAW на Rust с поддержкой VST3. Язык сам по себе не воспроизводит характер прибора.</p>
+<p>Для эмуляции сначала измерить эталон при нескольких уровнях входа. Импульс и свип дают АЧХ, фазу и задержку. Синус и два тона показывают гармоники, интермодуляцию и алиасинг. Ступени уровня выявляют атаку и восстановление. Затем сравнить на сухом вокале с выравниванием громкости, проверить на слух вслепую и измерить ресурс при одинаковом качестве. Для подбора параметров вне аудиопотока удобно использовать Python.</p>
+<section><h2>Протокол измерений</h2>
+<p id="check"></p><p>Каждая цепочка содержит gain ×0,875 → четыре ФНЧ biquad → рациональную сатурацию → FIR64 → стереозадержку 16 384 отсчёта с обратной связью. При 16 повторах получается 80 последовательных эффектов. Для синтеза каждый экземпляр перезаписывает выход, тест измеряет расчёт голосов без суммирования. Это простая пила с однополюсным сглаживанием.</p>
+<p>Стерео f32, одинаковый вход с фиксированным seed, один поток. По 160 блоков прогрева и 2000 измерений за прогон, три прогона в перемешанном порядке. Ввод восстанавливается вне таймера. Управление питанием и фоновая нагрузка Windows не фиксировались. Проверка сравнивает 65 536 стереокадров C++ и Rust, включая гибрид и AVX2, с базовой C++ версией при разбивке 1, 64, 127, 512 и 777. Равенство выходов не доказывает точность модели реального прибора.</p>
+<p id="empty"></p><p>Для повторения запусти <code>python run.py</code> в DspLab. Данные каждого запуска остаются в runs и measurements.sqlite. Таблица timings содержит сводку каждого прогона. Отдельные времена всех блоков не сохраняются.</p></section></section>
+<script>
+const data=@@TIMINGS@@,mem=@@MEMORY@@,meta=@@META@@;
+const el=id=>document.getElementById(id),fmt=(x,k=1)=>Number(x).toLocaleString('ru',{minimumFractionDigits:k,maximumFractionDigits:k});
+const labels={gain:'Усиление',eq4:'4 секции biquad',sat:'Сатурация',fir64:'FIR64 · сдвиг',firAVX:'FIR64 · блок AVX2',delay:'Задержка',synth16:'Синтез · 16 голосов',chain:'Цепочка · исходная',chainAVX:'Цепочка · AVX2'};
+const modes=['cpp','rust','hybrid'],names=['C++','Rust','Гибрид'],color=['c','r','h'];
+el('machine').textContent=meta.cpu+'  /  '+meta.rust+'  /  '+meta.utc;
+el('check').textContent=meta.check+'   •   MSVC /O2 /fp:precise /arch:AVX2   •   Rust opt-level 3, x86-64-v3, без FMA.';
+function draw(){
+const n=+el('frames').value,c=+el('copies').value,key=el('metric').value,rate=+el('rate').value,deadline=n*1e6/rate;
+const get=(t,m)=>data.find(x=>x.task==t&&x.mode==m&&x.frames==n&&x.copies==(t=='empty'?1:c));
+el('cards').innerHTML=['cpp','rust'].map((m,i)=>'<div class="card">Ускорение FIR · '+names[i]+'<b>'+fmt(get('fir64',m).p50_us/get('firAVX',m).p50_us,2)+' ×</b><small>по медиане</small></div>').join('')+'<div class="card">Срок блока<b>'+fmt(deadline/1000,3)+' мс</b><small>на весь аудиограф</small></div>';
+let rows='',ram='';
+for(const [t,title] of Object.entries(labels)){
+ const a=modes.map(m=>get(t,m)?.[key]),mx=Math.max(0.1,...a.filter(Number.isFinite));
+ rows+='<tr><td>'+title+'</td>'+a.map((x,i)=>x==null?'<td>—</td>':'<td class="'+color[i]+'">'+fmt(x,key=='mean_us'?3:1)+'<i style="width:'+100*x/mx+'%"></i></td>').join('')+'</tr>';
+ const b=modes.map(m=>mem.find(x=>x.task==t&&x.mode==m));
+ ram+='<tr><td>'+title+'</td><td>'+fmt(b[0].state_bytes/256,0)+'</td>'+b.map(x=>'<td>'+(x?fmt(x.private_delta/1024,0):'—')+'</td>').join('')+'</tr>';
+}
+el('results').innerHTML=rows;el('memory').innerHTML=ram;
+el('budget').textContent=c+' × 5 последовательных эффектов, '+n+' кадров. Срок '+fmt(deadline,1)+' мкс.';
+el('deadline').innerHTML=modes.map((m,i)=>{let x=get('chainAVX',m);return '<tr><td>'+names[i]+'</td><td>'+fmt(x.p50_us)+'</td><td>'+fmt(x.p99_us)+'</td><td>'+fmt(100*x.p99_us/deadline,2)+'%</td><td>'+fmt(x.max_us)+'</td><td>'+x['late'+rate/1000]+'</td></tr>'}).join('');
+el('empty').textContent='Пустой вызов с диспетчеризацией, медиана по сериям из 4096 вызовов. C++ '+fmt(get('empty','cpp').p50_us*1000,2)+' нс, Rust '+fmt(get('empty','rust').p50_us*1000,2)+' нс. Разница зависит и от тела функции. Это оценка порядка величины для статической сборки.';
+}
+document.querySelectorAll('select').forEach(x=>x.onchange=draw);draw();
+</script></html>

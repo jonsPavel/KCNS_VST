@@ -1,0 +1,7 @@
+@echo off
+setlocal
+cd /d "%~dp0" || exit /b 1
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop';try { $rel='Landing.vst3\Contents\x86_64-win\Landing.vst3'; $src=Join-Path (Get-Location) $rel; if(![IO.File]::Exists($src)){$src=Join-Path (Get-Location) ('Dist\'+$rel)}; if(![IO.File]::Exists($src)){throw 'Extract Landing-Windows-x64.zip in full.'}; $root=Join-Path $env:CommonProgramW6432 'VST3'; $dest=Join-Path $root $rel; function digest($path){$sha=[Security.Cryptography.SHA256]::Create();try{return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-','')}finally{$sha.Dispose()}}; $hash=digest $src; if($hash -ne 'b929abec22417b73e24576ba2bbf31153fc3c65983a0bf0ea099a37e864f4824'){throw 'Incorrect Landing checksum.'}; if([IO.File]::Exists($dest) -and (digest $dest) -eq $hash){Write-Host 'Landing is already installed.';exit 0};if(Test-Path -LiteralPath (Join-Path $root 'Landing.vst3')){throw 'A different Landing.vst3 already exists. Nothing replaced.'};[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))|Out-Null;[IO.File]::Copy($src,$dest,$false);if((digest $dest) -ne $hash){throw 'Verification failed.'};Write-Host 'Installed KillingCNS Landing to' $dest;Write-Host 'FL Studio - Options - Manage plugins - Find installed plugins.'}catch{Write-Host $_.Exception.Message;exit 1}"
+set "result=%errorlevel%"
+pause
+exit /b %result%
