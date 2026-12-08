@@ -1,0 +1,268 @@
+#include "../Source/Plugin.cpp"
+#include <chrono>
+#include <iostream>
+using namespace home;
+#define CHECK(x) if(!(x)){std::cerr<<"FAIL line "<<__LINE__<<" "<<#x<<std::endl;return 1;}
+struct Clock:AudioPlayHead{
+    int64_t t=0;
+    Optional<PositionInfo> getPosition()const override{PositionInfo p;p.setTimeInSamples(t);p.setIsPlaying(true);return p;}
+};
+#include "Demo.h"
+void shot(Node& p,String path,int page=0){
+    std::unique_ptr<AudioProcessorEditor> ui(p.createEditor());
+    static_cast<View*>(ui.get())->showPage(page);
+    auto image=ui->createComponentSnapshot(ui->getLocalBounds());
+    FileOutputStream file(File::getCurrentWorkingDirectory().getChildFile(path));
+    file.setPosition(0);file.truncate();PNGImageFormat().writeImageToStream(image,file);
+}
+int main(){
+    ScopedJuceInitialiser_GUI init;
+    Clock clk;MidiBuffer midi;
+    auto make=[&](int role,int group=1){
+        auto p=std::make_unique<Node>();p->setPlayHead(&clk);p->setRateAndBufferSizeDetails(48000,128);
+        p->prepareToPlay(48000,128);p->set(RoleId,float(role));p->set(Group,float(group));return p;};
+    auto desk=make(Desk),lead=make(Lead),bed=make(Guitar),kick=make(Kick),bass=make(Bass),other=make(Synth,2);
+    {
+        CHECK(bed->num(Language)==1)
+        std::unique_ptr<AudioProcessorEditor> ui(bed->createEditor());
+        auto click=[&](float x,float y,int mods){
+            ui->createComponentSnapshot(ui->getLocalBounds());
+            Point<float> pos(x,y);auto now=Time::getCurrentTime();
+            MouseEvent event(Desktop::getInstance().getMainMouseSource(),pos,ModifierKeys(mods|ModifierKeys::leftButtonModifier),1,0,0,0,0,ui.get(),ui.get(),now,pos,now,1,false);
+            ui->mouseDown(event);ui->mouseUp(event);
+        };
+        int both=ModifierKeys::ctrlModifier|ModifierKeys::shiftModifier;
+        click(83,59,0);click(83,59,ModifierKeys::ctrlModifier);click(83,59,ModifierKeys::shiftModifier);click(85,22,both);
+        CHECK(bed->num(Language)==1)
+        click(83,59,both);CHECK(bed->num(Language)==0)
+        MemoryBlock prefs;bed->getStateInformation(prefs);
+        auto tmp=make(Off,0);tmp->setStateInformation(prefs.getData(),int(prefs.getSize()));
+        CHECK(tmp->num(Language)==0)
+        click(83,59,both);CHECK(bed->num(Language)==1)
+        click(585,330,0);click(510,386,0);CHECK(bed->num(BladeOn)==1)
+        click(710,386,0);CHECK(bed->num(BladeKey)==1)
+        click(710,386,0);click(510,386,0);CHECK(!bed->num(BladeKey)&&!bed->num(BladeOn))
+        click(790,330,0);click(510,386,0);click(630,386,0);
+        CHECK(bed->num(PulseOn)&&bed->num(PulseLearn))
+        click(510,386,0);click(630,386,0);
+        click(680,330,0);click(510,386,0);click(630,386,0);
+        CHECK(bed->num(WhisperOn)&&bed->num(WhisperLearn))
+        bed->set(Power,80);
+        Point<float> pos(762,383);auto now=Time::getCurrentTime();
+        MouseEvent down(Desktop::getInstance().getMainMouseSource(),pos,ModifierKeys(ModifierKeys::leftButtonModifier),1,0,0,0,0,ui.get(),ui.get(),now,pos,now,1,false);
+        ui->mouseDown(down);CHECK(bed->monitorRemoved.load())
+        ui->mouseUp(down);CHECK(!bed->monitorRemoved.load())
+        ui->mouseDown(down);ui.reset();CHECK(!bed->monitorRemoved.load())
+        bed->set(Power,0);bed->set(WhisperOn,0);bed->set(WhisperLearn,0);
+        std::cout<<"PASS display gesture, state recall and DEQ controls"<<std::endl;
+    }
+    desk->set(Power,85);desk->set(Scene,3);
+    CHECK(desk->group(Node::Listen)==4)
+    AudioBuffer<float> buf(2,128);
+    auto fill=[&](int hz,float a){for(int i=0;i<128;i++){
+        float z=a*std::sin((clk.t+i)*6.283185307179586*hz/48000);
+        buf.setSample(0,i,z);buf.setSample(1,i,z);}};
+    for(int k=0;k<750;k++){
+        clk.t=k*128;
+        for(auto p:{lead.get(),bed.get(),kick.get(),bass.get()}){
+            bool low=p==kick.get()||p==bass.get();
+            fill(low?63:1400,((p==kick.get()||p==lead.get())&&k%150>65)?0:.25f);
+            auto before=buf.getSample(0,89);p->processBlock(buf,midi);CHECK(buf.getSample(0,89)==before)
+        }
+    }
+    CHECK(desk->group(Node::Build)==4)
+    CHECK(bed->get(Cut)>10 && bass->get(Cut)>10 && other->get(Power)==0)
+    CHECK(lead->get(Cut)==0 && kick->get(Cut)==0)
+    CHECK(bed->num(Band)==3 && bass->num(Band)==0)
+    CHECK(bed->timeline[3].load()%256>0 && bed->timeline[7].load()%256==0)
+    std::cout<<"linked 4 tracks. active frames="<<bed->capture.count.load()<<" bands="<<bed->num(Band)<<","<<bass->num(Band)<<std::endl;
+    std::vector<double> busTimes;
+    for(int k=0;k<1500;k++){
+        clk.t=k*128;fill(1000,.1f);
+        float prev=buf.getSample(1,35);
+        auto start=std::chrono::steady_clock::now();
+        desk->processBlock(buf,midi);
+        busTimes.push_back(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
+        CHECK(prev==buf.getSample(1,35))
+    }
+    std::sort(busTimes.begin(),busTimes.end());
+    std::cout<<"Desk 48k/128 p99 us "<<busTimes[1484]<<" 1k stereo LUFS "<<desk->bus.integrated.load()<<" dBTP "<<desk->bus.tp.load()<<std::endl;
+    CHECK(std::abs(desk->bus.integrated.load()+20)<.1f && std::abs(desk->bus.tp.load()+20)<.02f)
+    CHECK(std::abs(desk->bus.fold.load())<.001f)
+    shot(*desk,"desk.png");shot(*bed,"track.png");
+    CHECK(desk->group(Node::Check)==4)
+    for(int k=0;k<750;k++){
+        clk.t=k*128;
+        for(auto p:{lead.get(),bed.get(),kick.get(),bass.get()}){
+            bool low=p==kick.get()||p==bass.get();
+            fill(low?63:1400,((p==kick.get()||p==lead.get())&&k%150>65)?0:.25f);
+            p->processBlock(buf,midi);
+        }
+    }
+    CHECK(desk->group(Node::Report)==4)
+    for(auto* n:{lead.get(),kick.get()}){
+        std::cout<<"role "<<n->num(RoleId)<<" estimate "<<n->riskIn.load()<<" -> "<<n->riskOut.load()<<" replay "<<n->measuredIn.load()<<" -> "<<n->measuredOut.load()<<std::endl;
+        CHECK(n->measuredIn.load()>0 && n->measuredOut.load()<n->measuredIn.load())
+    }
+    shot(*lead,"ear.png",4);
+    shot(*bed,"glass.png",1);
+    shot(*bed,"yard.png",3);
+    bed->set(CompOn,1);bed->set(Thresh,-24);bed->set(Ratio,3);
+    for(int i=0;i<100;++i){fill(1400,.5);bed->processBlock(buf,midi);}
+    CHECK(bed->reduction.load()>1)
+    shot(*bed,"breath.png",2);
+    bed->set(BladeOn,1);bed->set(DepthMid,6);bed->set(BladeMid,-38);
+    for(int k=0;k<180;k++){clk.t=k*128;fill(1850,.38f);bed->processBlock(buf,midi);}
+    CHECK(bed->attenuation[1].load()>.25f)
+    shot(*bed,"blade.png",5);
+    bed->set(WhisperOn,1);bed->set(WhisperRange,7);
+    bed->set(PulseOn,1);bed->set(PulseAttack,3);bed->set(PulseTail,-4);
+    MemoryBlock b;bed->getStateInformation(b);
+    auto restored=make(Off,0);restored->setStateInformation(b.getData(),int(b.getSize()));
+    CHECK(restored->timeline[3].load()==bed->timeline[3].load())
+    CHECK(restored->num(RoleId)==Guitar && restored->num(Power)==85)
+    CHECK(restored->num(BladeOn)==1&&restored->num(DepthMid)==6)
+    CHECK(restored->num(WhisperOn)==1&&restored->num(WhisperRange)==7)
+    CHECK(restored->num(PulseOn)&&restored->num(PulseAttack)==3&&restored->num(PulseTail)==-4)
+    restored->set(Group,0);restored->reset();bed->reset();
+    double diff=0;
+    for(int k=0;k<750;k++){
+        clk.t=k*128;fill(1400,.25f);AudioBuffer<float> copy(buf);
+        bed->processBlock(buf,midi);restored->processBlock(copy,midi);
+        for(int i=0;i<128;i++)for(int c=0;c<2;c++){
+            CHECK(std::abs(buf.getSample(c,i)-copy.getSample(c,i))<.000001f)
+            diff+=std::abs(buf.getSample(c,i)-.25f*std::sin((clk.t+i)*6.283185307179586*1400/48000));
+        }
+    }
+    CHECK(diff>50)
+    {
+        auto xml=AudioProcessor::getXmlFromBinary(b.getData(),int(b.getSize()));
+        MemoryOutputStream bytes;
+        for(int i=0;i<N;i++)bytes.writeInt64(i==77?((78LL<<8)|173):0);
+        xml->setAttribute("curve",bytes.getMemoryBlock().toBase64Encoding());
+        xml->setAttribute("version",2);
+        MemoryBlock legacy;AudioProcessor::copyXmlToBinary(*xml,legacy);
+        restored->setStateInformation(legacy.getData(),int(legacy.getSize()));
+        CHECK(restored->timeline[77].load()==((78LL<<32)|0xadadadadLL))
+        CHECK(restored->timeline[3].load()==0)
+        restored->set(Group,0);
+        std::cout<<"PASS migration of nonzero 40 ms curve to 4 x 10 ms"<<std::endl;
+    }
+    CHECK(desk->group(Node::Undo)==4 && bed->get(Power)==0)
+    CHECK(desk->group(Node::Undo)==4 && bed->get(Power)==85)
+    auto duplicate=make(Desk);CHECK(desk->group(Node::Send)==-2)
+    duplicate.reset();desk->set(Power,0);CHECK(desk->group(Node::Send)==4)
+    for(int k=0;k<80;k++){fill(1400,.25f);bed->processBlock(buf,midi);}
+    AudioBuffer<float> dry(buf);fill(1400,.25f);for(int i=0;i<128;++i)CHECK(dry.getSample(0,i)==buf.getSample(0,i))
+    desk.reset();std::cout<<"PASS recall, null, isolation, collision, A/B, desk removal"<<std::endl;
+    auto side=make(Bass,0);CHECK(side->getBus(true,1)->enable(true))
+    side->set(Power,100);side->set(Key,100);
+    auto keyEnergy=[&](int source,bool bladeTest=false){
+        side->reset();AudioBuffer<float> x(4,128);double total=0;
+        for(int block=0;block<180;++block){
+            clk.t=block*128;x.clear();
+            for(int j=0;j<128;++j){
+                float a=.1f*std::sin((bladeTest?float(2*Blade::pi*95/48000):.006f)*float(clk.t+j));
+                x.setSample(0,j,a);x.setSample(1,j,a);
+                if(source>=0)x.setSample(source,j,bladeTest?2*a:.7f);
+            }
+            side->processBlock(x,midi);
+            if(block>80)total+=std::pow(x.getRMSLevel(0,0,128),2);
+        }
+        return total;
+    };
+    double unkeyed=keyEnergy(-1),left=keyEnergy(2),right=keyEnergy(3);
+    CHECK(left<.6*unkeyed && std::abs(left-right)<1e-7)
+    std::cout<<"PASS processor sidechain L/R dB "<<10*std::log10(left/unkeyed)<<std::endl;
+    side->set(Key,0);side->set(BladeKey,1);side->set(BladeOn,1);side->set(BladeLow,-38);
+    side->set(DepthLow,6);side->set(DepthMid,0);side->set(DepthHigh,0);
+    unkeyed=keyEnergy(-1,true);left=keyEnergy(2,true);right=keyEnergy(3,true);
+    CHECK(std::abs(10*std::log10(left/unkeyed)+6)<.05 && std::abs(left-right)<1e-7)
+    std::cout<<"PASS Blade processor external key L/R dB "<<10*std::log10(left/unkeyed)<<std::endl;
+    {
+        std::ifstream in("voice.f32",std::ios::binary);
+        CHECK(in.good())
+        auto vocal=make(Lead,28),guitar=make(Guitar,28),panel=make(Desk,28);
+        panel->set(Power,100);vocal->set(WhisperOn,1);vocal->set(WhisperLearn,1);
+        vocal->set(WhisperThreshold,-55);vocal->set(WhisperRange,7);
+        CHECK(panel->group(Node::Listen)==2)
+        std::vector<float> voice;float v;
+        while(in.read((char*)&v,4))voice.push_back(v);
+        CHECK(voice.size()>120000)
+        for(int pass=0;pass<2;++pass){
+            for(int k=0;k+128<=int(voice.size());k+=128){
+                clk.t=k;for(int i=0;i<128;i++)for(int c=0;c<2;c++)buf.setSample(c,i,voice[k+i]);
+                vocal->processBlock(buf,midi);
+                if(!pass){fill(330,.1f);guitar->processBlock(buf,midi);}
+                if(pass&&k==115200)shot(*vocal,"whisper.png",6);
+            }
+            if(!pass){
+                CHECK(panel->group(Node::Build)==2)
+                CHECK(vocal->get(WhisperThreshold)>=-46&&vocal->get(WhisperThreshold)<=-16)
+                vocal->reset();
+            }
+        }
+        std::cout<<"PASS Whisper Learn from TTS, threshold "<<vocal->get(WhisperThreshold)<<std::endl;
+    }
+    {
+        auto hit=make(Kick,29),bassNote=make(Bass,29),panel=make(Desk,29);
+        panel->set(Power,100);
+        for(auto* n:{hit.get(),bassNote.get()}){
+            n->set(PulseOn,1);n->set(PulseLearn,1);n->set(PulseTail,-9);
+        }
+        CHECK(panel->group(Node::Listen)==2)
+        for(int block=0;block<1500;block++){
+            clk.t=block*128;
+            for(auto* n:{hit.get(),bassNote.get()}){
+                for(int i=0;i<128;i++){
+                    double t=double((clk.t+i)%24000)/48000;
+                    float x=n==hit.get()?.54*std::sin(360*t+9*(1-std::exp(-70*t)))*std::exp(-6*t):
+                         (t<.425?.23*std::sin(2*Blade::pi*40*t)*std::exp(-.45*t):0.);
+                    for(int c=0;c<2;c++)buf.setSample(c,i,x);
+                }
+                n->processBlock(buf,midi);
+            }
+        }
+        CHECK(panel->group(Node::Build)==2)
+        for(auto* n:{hit.get(),bassNote.get()}){
+            std::cout<<"Pulse learned role="<<n->num(RoleId)<<" hits="<<n->pulseHits.load()<<" dB "<<n->get(PulseAttack)<<" "<<n->get(PulseBody)<<" "<<n->get(PulseTail)<<std::endl;
+            CHECK(n->pulseHits.load()>=6)
+        }
+        CHECK(bassNote->get(PulseTail)==0&&hit->get(PulseTail)>-3)
+        hit->set(PulseLearn,0);hit->set(PulseAttack,4);hit->set(PulseBody,-1.5);hit->set(PulseTail,-6);
+        hit->reset();
+        for(int block=0;block<900;block++){
+            clk.t=block*128;
+            for(int i=0;i<128;i++){
+                double t=double((clk.t+i)%24000)/48000;
+                float x=.54*std::sin(360*t+9*(1-std::exp(-70*t)))*std::exp(-9*t);
+                for(int c=0;c<2;c++)buf.setSample(c,i,x);
+            }
+            hit->processBlock(buf,midi);
+        }
+        shot(*hit,"pulse.png",7);
+    }
+    demo(clk);std::vector<std::unique_ptr<Node>> nodes;
+    for(int j=0;j<32;++j){auto n=make(Guitar);n->set(Power,100);n->set(Scene,3);nodes.push_back(std::move(n));}
+    for(int mode:{0,1,2})for(int size:{64,128,512}){
+        for(auto& n:nodes){
+            n->set(EqOn,1);n->set(CompOn,1);n->set(FieldOn,1);n->set(BladeOn,1);n->set(WhisperOn,1);n->set(PulseOn,1);n->set(PulseBody,-.5f);n->set(MidGain,-1.5f);n->set(Spread,135);
+            n->audit=mode==2;
+            if(mode)n->capture.arm();
+            if(mode==2)n->rendered.arm();
+        }
+        AudioBuffer<float> input(2,size);
+        std::vector<double> times;int misses=0;
+        for(int k=0;k<600;++k){
+            clk.t=k*size;
+            for(int i=0;i<size;++i)for(int c=0;c<2;++c)input.setSample(c,i,.05f*std::sin((k*size+i)*.14));
+            auto start=std::chrono::steady_clock::now();
+            for(auto& node:nodes)node->processBlock(input,midi);
+            double us=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
+            if(k>=100){times.push_back(us);if(us>size*1e6/48000)++misses;}
+        }
+        std::sort(times.begin(),times.end());
+        std::cout<<"mode="<<mode<<" 32 serial processors, 48k/"<<size<<" n=500 us median="<<times[249]<<" p99="<<times[494]<<" max="<<times.back()<<" missed="<<misses<<std::endl;
+    }
+}
+

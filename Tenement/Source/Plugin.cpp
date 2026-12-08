@@ -1,0 +1,361 @@
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "../../Shared/Trace.h"
+#include "Core.h"
+#include "Modules.h"
+#include "Blade.h"
+#include "Whisper.h"
+#include "Pulse.h"
+#include "Meter.h"
+#include "Optimizer.h"
+using namespace juce;
+namespace home {
+enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Band,Cut,Language,
+    EqOn,LoGain,MidGain,HiGain,CompOn,Thresh,Ratio,FieldOn,Spread,
+    BladeOn,BladeKey,BladeLow,BladeMid,BladeHigh,DepthLow,DepthMid,DepthHigh,
+    WhisperOn,WhisperThreshold,WhisperRange,WhisperGuard,WhisperLearn,
+    PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,Count};
+struct Spec{const char* id;const char* name;float lo,hi,step,initial;};
+static constexpr Spec spec[]={
+{"role","Role",0,10,1,0},{"group","Room",0,32,1,0},{"power","Authority",0,100,.1f,0},
+{"limit","Local limit",0,100,.1f,100},{"scene","Scene",0,5,1,0},{"then","Then",0,1,1,1},
+{"seed","Seed",0,9999,1,708},{"space","Room depth",0,100,.1f,55},{"motion","Motion",0,100,.1f,32},
+{"key","External duck",0,100,.1f,0},{"trim","Balance dB",-9,6,.01f,0},{"pan","Pan",-90,90,.1f,0},
+{"band","Band",0,5,1,0},{"cut","Reduction",0,75,.1f,0},{"english","Display",0,1,1,1},
+{"glass","Glass EQ",0,1,1,0},{"low","Glass low dB",-6,6,.05f,0},{"middle","Glass mid dB",-6,6,.05f,0},
+{"high","Glass high dB",-6,6,.05f,0},{"breath","Breath compressor",0,1,1,0},
+{"threshold","Breath threshold",-42,0,.1f,-18},{"ratio","Breath ratio",1,6,.05f,2},
+{"field","Courtyard stereo",0,1,1,0},{"spread","Courtyard width",0,160,.1f,100},
+{"blade","Blade enabled",0,1,1,0},{"blade_key","Blade external",0,1,1,0},
+{"blade_lt","Blade low threshold",-60,0,.1f,-24},{"blade_mt","Blade mid threshold",-60,0,.1f,-26},
+{"blade_ht","Blade high threshold",-60,0,.1f,-32},{"blade_lr","Blade low range",0,9,.1f,3},
+{"blade_mr","Blade mid range",0,9,.1f,3},{"blade_hr","Blade high range",0,9,.1f,3},
+{"whisper","Whisper enabled",0,1,1,0},{"whisper_t","Whisper threshold",-60,-6,.1f,-32},
+{"whisper_r","Whisper range",0,12,.1f,5},{"whisper_g","Whisper guard",0,100,1,100},
+{"whisper_learn","Whisper learn on build",0,1,1,0},
+{"pulse","Pulse enabled",0,1,1,0},{"pulse_attack","Pulse attack",-9,6,.1f,0},
+{"pulse_body","Pulse body",-9,6,.1f,0},{"pulse_tail","Pulse tail",-12,6,.1f,0},
+{"pulse_learn","Pulse learn on build",0,1,1,0}};
+static_assert(std::size(spec)==Count);
+using State=AudioProcessorValueTreeState;
+static State::ParameterLayout layout(){
+    State::ParameterLayout l;
+    for(auto& s:spec)l.add(std::make_unique<AudioParameterFloat>(ParameterID{s.id,1},s.name,NormalisableRange<float>(s.lo,s.hi,s.step),s.initial));
+    return l;
+}
+struct Node;
+struct Registry {CriticalSection lock;std::vector<Node*> nodes;};
+static Registry& registry(){static Registry r;return r;}
+struct Node:AudioProcessor {
+    State state{*this,nullptr,"Tenement",layout()};
+    std::atomic<float>* params[Count]{};
+    Engine engine;
+    Modules modules;
+    Blade blade;
+    Whisper whisper;
+    Pulse pulse;
+    std::array<std::atomic<uint32_t>,240> pulseTrace{};
+    std::atomic<unsigned> pulseEnd{0};
+    std::atomic<int> pulseHits{-1};
+    int pulseCount=0;
+    float beforeMax=0,afterMax=0;
+    PulseConfig pulseConfig()const{return {bool(num(PulseOn)),get(PulseAttack),get(PulseBody),get(PulseTail)};}
+    void resetPulse(){
+        pulse.reset();beforeMax=afterMax=0;pulseCount=0;pulseEnd=0;
+        for(auto& v:pulseTrace)v=0;
+    }
+    std::atomic<bool> monitorRemoved{false};
+    std::array<std::atomic<float>,240> reductionHistory{};
+    std::atomic<unsigned> historyEnd{0};
+    int historyCount=0,historyHop=480;
+    float historyPeak=0;
+    std::array<std::atomic<float>,3> attenuation{};
+    BusMeter bus;
+    bool wasMetering=false;
+    std::atomic<float> reduction{0},detector{-120},correlation{0},rate{48000};
+    std::array<std::atomic<float>,16> spectrum{};
+    std::atomic<float> riskIn{-1},riskOut{-1};
+    std::array<std::atomic<uint32_t>,256> scope{};
+    unsigned scopeIndex=0;
+    Capture capture;
+    Capture rendered;
+    std::atomic<bool> audit{false};
+    std::atomic<float> measuredIn{-1},measuredOut{-1};
+    float postFilters[2][5]{};
+    std::array<std::atomic<int64_t>,N> timeline{};
+    std::atomic<bool> timed{false};
+    std::atomic<float> meter{0},post{0};
+    std::atomic<bool> keyConnected{false};
+    int64_t clock=0;
+    MemoryBlock previous;
+    inline static std::atomic<int> next{0};
+    int number=++next;
+    Node():AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true)
+        .withOutput("Output",AudioChannelSet::stereo(),true).withInput("Sidechain",AudioChannelSet::stereo(),false)){
+        for(int i=0;i<Count;i++)params[i]=state.getRawParameterValue(spec[i].id);
+        ScopedLock g(registry().lock);registry().nodes.push_back(this);
+    }
+    ~Node() override{ScopedLock g(registry().lock);std::erase(registry().nodes,this);}
+    float get(int i)const{return params[i]->load(std::memory_order_relaxed);}
+    int num(int i)const{return int(std::round(get(i)));}
+    Rack rack()const{return {get(LoGain),get(MidGain),get(HiGain),get(Thresh),get(Ratio),get(Spread)*.01f,
+        bool(num(EqOn)),bool(num(CompOn)),bool(num(FieldOn))};}
+    void set(int i,float f){
+        auto* p=state.getParameter(spec[i].id);
+        p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1(f));p->endChangeGesture();
+    }
+    const String getName()const override{return "Tenement";}
+    bool acceptsMidi()const override{return false;}
+    bool producesMidi()const override{return false;}
+    bool isMidiEffect()const override{return false;}
+    double getTailLengthSeconds()const override{return 4.5;}
+    int getNumPrograms()override{return 1;}
+    int getCurrentProgram()override{return 0;}
+    void setCurrentProgram(int)override{}
+    const String getProgramName(int)override{return "Original";}
+    void changeProgramName(int,const String&)override{}
+    bool hasEditor()const override{return true;}
+    AudioProcessorEditor* createEditor()override;
+    bool isBusesLayoutSupported(const BusesLayout& b)const override{
+        auto m=b.getMainInputChannelSet(),k=b.getChannelSet(true,1);
+        return m==b.getMainOutputChannelSet()&&(m==AudioChannelSet::mono()||m==AudioChannelSet::stereo())
+        &&(k.isDisabled()||k==AudioChannelSet::mono()||k==AudioChannelSet::stereo());
+    }
+    void clearWhisper(){
+        monitorRemoved=false;whisper.reset();historyPeak=0;historyCount=0;historyEnd=0;
+        for(auto& v:reductionHistory)v=0;
+    }
+    void prepareToPlay(double fs,int)override{engine.prepare(fs);modules.prepare(fs);blade.prepare(fs);whisper.prepare(fs);pulse.prepare(fs);resetPulse();historyHop=std::max(1,int(std::round(.01*fs)));clearWhisper();capture.ear.prepare(fs);rendered.ear.prepare(fs);bus.prepare(fs);wasMetering=false;rate=float(fs);clock=0;}
+    void reset()override{engine.clear();modules.reset();blade.reset();clearWhisper();resetPulse();wasMetering=false;clock=0;}
+    void releaseResources()override{}
+    void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{
+        ScopedNoDenormals nd;
+        auto n=buf.getNumSamples();if(!n||!engine.len)return;
+        bool have=false,running=false;
+        auto expected=clock;
+        if(auto* ph=getPlayHead())if(auto info=ph->getPosition())if(auto t=info->getTimeInSamples()){
+            have=true;clock=*t;running=info->getIsPlaying();
+        }
+        timed.store(have);
+        const bool collecting=capture.enabled.load();
+        if(collecting)capture.begin();
+        const bool checking=audit.load();
+        if(checking && rendered.seen.load()!=rendered.request.load()){
+            rendered.begin();
+            for(auto& row:postFilters)for(auto& z:row)z=0;
+        }
+        auto chain=rack();
+        auto pc=pulseConfig();
+        if(have&&clock!=expected&&!pulse.idle)pulse.reset();
+        BladeSettings bs;bs.on=num(BladeOn);bs.external=num(BladeKey);
+        WhisperConfig ws{bool(num(WhisperOn)),get(WhisperThreshold),get(WhisperRange),.01f*get(WhisperGuard)};
+        const bool preview=monitorRemoved.load()&&!isNonRealtime()&&!checking&&!collecting;
+        if(isNonRealtime()||checking||collecting)whisper.mix=0;
+        for(int k=0;k<3;k++){bs.threshold[k]=get(BladeLow+k);bs.range[k]=get(DepthLow+k);}
+        Settings s;s.role=num(RoleId);s.scene=num(Scene);s.seed=num(Seed);s.then=num(Then)!=0;
+        bool metering=(s.role==Desk||s.role==Watch)&&(!have||running);
+        if(metering&&(!wasMetering||clock!=expected))bus.reset();
+        wasMetering=metering;
+        s.amount=(s.role>Off&&s.role<Desk)?std::min(get(Power),get(Limit))*.01f:0;
+        s.trim=get(Trim);s.pan=.01f*get(Pan);s.band=num(Band);s.cut=get(Cut)*.01f;
+        s.space=get(Space)*.01f;s.motion=get(Motion)*.01f;s.key=get(Key)*.008f;
+        float gain=std::pow(10.f,s.trim*s.amount*.05f);
+        bool stereo=getMainBusNumOutputChannels()==2;
+        auto* l=buf.getWritePointer(0);auto* r=stereo?buf.getWritePointer(1):nullptr;
+        auto aux=getBusBuffer(buf,true,1);
+        int nk=aux.getNumChannels();keyConnected.store(nk>0);
+        float in=0,out=0,curve=0;int old=-2;
+        auto valid=[](float x){return std::isfinite(x)&&std::abs(x)<1000?x:0.f;};
+        for(int i=0;i<n;++i,++clock){
+            float a=valid(l[i]),b=r?valid(r[i]):a;
+            in=std::max(in,std::max(std::abs(a),std::abs(b)));
+            int sub=clock<0?-1:int(double(clock)*100./engine.sr);
+            int tick=sub<0?-1:sub/4;
+            if(sub!=old){
+                old=sub;curve=0;
+                if(have&&tick>=0){
+                    auto z=timeline[tick%N].load(std::memory_order_relaxed);
+                    if((z>>32)==int64_t(tick)+1)curve=float((z>>(8*(sub%4)))&255)/255;
+                }
+            }
+            float kl=nk?valid(aux.getSample(0,i)):0.f,kr=nk>1?valid(aux.getSample(1,i)):kl;
+            float key=std::max(std::abs(kl),std::abs(kr));
+            if(metering)bus.push(a,b,stereo);
+            if(pc.on||!pulse.idle){
+                float pl=a,pr=b;pulse.process(pl,pr,s.amount,pc);
+                beforeMax=std::max({beforeMax,std::abs(a),std::abs(b)});
+                afterMax=std::max({afterMax,std::abs(pl),std::abs(pr)});
+                if(++pulseCount>=historyHop){
+                    unsigned ix=pulseEnd.load(std::memory_order_relaxed);
+                    auto encode=[](float x){return uint32_t(sat(.5f*x)*65535.f);};
+                    pulseTrace[ix%240].store(encode(beforeMax)|(encode(afterMax)<<16),std::memory_order_relaxed);
+                    pulseEnd.store(ix+1,std::memory_order_release);pulseCount=0;beforeMax=afterMax=0;
+                }
+            }
+            engine.process(a,b,key,s,curve,gain,capture,running&&collecting?tick:-1,sub&3,pulse.scale);
+            modules.process(a,b,s.amount,chain);
+            blade.process(a,b,kl,kr,nk>0,s.amount,bs);
+            if(ws.on||!whisper.idle)whisper.process(a,b,s.amount,ws,preview);
+            if(ws.on||historyCount){
+                historyPeak=std::max(historyPeak,whisper.cut);
+                if(++historyCount>=historyHop){
+                    auto index=historyEnd.load(std::memory_order_relaxed);
+                    reductionHistory[index%240].store(historyPeak,std::memory_order_relaxed);
+                    historyEnd.store(index+1,std::memory_order_release);historyPeak=0;historyCount=0;
+                }
+            }
+            if(checking&&running&&rendered.count.load(std::memory_order_relaxed)<N){
+                auto bands=[&](float x,int channel){
+                    Bands v;float prev=0;
+                    for(int k=0;k<5;k++){
+                        float& z=postFilters[channel][k];z+=engine.alpha[k]*(x-z);
+                        v[k]=z-prev;prev=z;
+                    }
+                    v[5]=x-prev;return v;
+                };
+                float left=r?a:.5f*(a+b),right=r?b:left;
+                auto u=bands(left,0),v=bands(right,1);
+                rendered.record(tick,u,v,left,right,sub&3);
+            }
+            if((clock&15)==0){
+                auto pack=[](float f){return uint32_t(32768+int(32767*std::clamp(f,-1.f,1.f)));};
+                scope[scopeIndex++%256].store(pack(a)|(pack(b)<<16),std::memory_order_relaxed);
+            }
+            if(r){l[i]=a;r[i]=b;}else l[i]=.5f*(a+b);
+            out=std::max(out,std::max(std::abs(a),std::abs(b)));
+        }
+        meter.store(in);post.store(out);
+        for(int k=0;k<3;k++)attenuation[k].store(blade.bands[k].cut,std::memory_order_relaxed);
+        reduction.store(modules.gr);detector.store(modules.detectorDb);correlation.store(modules.correlation);
+    }
+    void getStateInformation(MemoryBlock& dst)override{
+        auto tree=state.copyState();MemoryOutputStream os;
+        for(auto& x:timeline)os.writeInt64(x.load());
+        tree.setProperty("curve",os.getMemoryBlock().toBase64Encoding(),nullptr);
+        tree.setProperty("version",6,nullptr);
+        tree.setProperty("riskIn",riskIn.load(),nullptr);tree.setProperty("riskOut",riskOut.load(),nullptr);
+        for(int i=0;i<16;++i)tree.setProperty(Identifier("ear"+String(i)),spectrum[i].load(),nullptr);
+        if(auto xml=tree.createXml())copyXmlToBinary(*xml,dst);
+    }
+    void setStateInformation(const void* bytes,int size)override{
+        if(auto xml=getXmlFromBinary(bytes,size))if(xml->hasTagName("Tenement")){
+            auto tree=ValueTree::fromXml(*xml);MemoryBlock b;
+            if(!b.fromBase64Encoding(tree["curve"].toString())||b.getSize()!=N*8)return;
+            MemoryInputStream is(b,false);
+            int version=int(tree.getProperty("version",1));
+            if(version>6)return;
+            pulseHits=-1;
+            monitorRemoved=false;
+            for(auto& x:timeline){
+                uint64_t z=uint64_t(is.readInt64());
+                if(version<3)z=((z>>8)<<32)|((z&255)*0x01010101ULL);
+                x.store(int64_t(z));
+            }
+            tree.removeProperty("curve",nullptr);
+            riskIn=float(tree.getProperty("riskIn",-1.f));riskOut=float(tree.getProperty("riskOut",-1.f));
+            for(int i=0;i<16;++i)spectrum[i]=float(tree.getProperty(Identifier("ear"+String(i)),0.f));
+            measuredIn=-1;measuredOut=-1;
+            for(int i=EqOn;i<Count;++i){
+                if(tree.getChildWithProperty("id",spec[i].id).isValid())continue;
+                ValueTree param("PARAM");
+                param.setProperty("id",spec[i].id,nullptr);
+                param.setProperty("value",spec[i].initial,nullptr);
+                tree.appendChild(param,nullptr);
+            }
+            state.replaceState(tree);
+        }
+    }
+    void apply(const Plan& p,const Stats& stats){
+        pulseHits=-1;
+        if(num(PulseOn)&&num(PulseLearn)){
+            auto cfg=pulseConfig();
+            int hits=Pulse::learn(stats,cfg);
+            if(hits){set(PulseAttack,cfg.attack);set(PulseBody,cfg.body);set(PulseTail,cfg.tail);}
+            pulseHits=hits;
+        }
+        if(num(WhisperOn)&&num(WhisperLearn)&&stats.amount>0)
+            set(WhisperThreshold,Whisper::learn(stats,get(WhisperThreshold)));
+        riskIn=p.riskBefore;riskOut=p.riskAfter;
+        Auditory energy{};
+        for(int k=0;k<stats.n;++k)for(int i=0;i<16;++i)energy[i]+=stats.f[k].bands[i];
+        for(int i=0;i<16;++i)spectrum[i]=energy[i]/std::max(1,stats.n);
+        for(int j=0;j<3;++j)set(LoGain+j,p.eq[j]);
+        set(EqOn,1);set(Spread,p.width*100);set(FieldOn,1);
+        set(Trim,p.trim);set(Pan,p.pan*100);set(Band,float(p.band));set(Cut,p.depth*100);
+        for(auto& x:timeline)x.store(0);
+        for(int i=0;i<p.count;++i)timeline[p.tick[i]%N].store(((int64_t(p.tick[i])+1)<<32)|p.fine[i]);
+    }
+    enum Action{Listen,Build,Send,Undo,Variant,Check,Report};
+    int group(Action op){
+        const ScopedLock lock(registry().lock);
+        if(num(Group)==0||num(RoleId)!=Desk)return -1;
+        std::vector<Node*> peers;
+        for(auto* p:registry().nodes)if(p!=this&&p->num(Group)==num(Group)){
+            if(p->num(RoleId)==Desk)return -2;
+            if(p->num(RoleId)>Off&&p->num(RoleId)<Desk)peers.push_back(p);
+        }
+        if(peers.empty())return -3;
+        if(op==Listen||op==Check){
+            for(auto p:peers){
+                p->measuredIn=-1;p->measuredOut=-1;
+                if(op==Check)p->rendered.arm();
+                p->capture.arm();p->audit.store(op==Check);
+            }
+            return int(peers.size());
+        }
+        std::vector<Stats> data(op==Build||op==Report?peers.size():0);
+        int active=0;
+        if(op==Build||op==Report){
+            for(size_t i=0;i<peers.size();++i){
+                auto p=peers[i];auto& c=p->capture;
+                if(!c.request.load()||c.seen.load()!=c.request.load()||c.count.load()<5||!p->timed.load())continue;
+                data[i].read(c,p->num(RoleId));data[i].amount=.01f*std::min(get(Power),p->get(Limit));active+=data[i].n>0;
+            }
+            if(active<2)return -4;
+        }
+        if(op==Report){
+            std::vector<Stats> wet(data.size());
+            for(size_t i=0;i<peers.size();++i){
+                auto* p=peers[i];auto& c=p->rendered;
+                if(!p->audit.load()||c.seen.load()!=c.request.load())return -4;
+                if(data[i].n)wet[i].read(c,p->num(RoleId));
+                wet[i].amount=data[i].amount=0;
+            }
+            auto before=optimise(data),after=optimise(wet);
+            for(size_t i=0;i<peers.size();++i){
+                peers[i]->audit.store(false);
+                peers[i]->capture.enabled.store(false);
+                if(!data[i].n||!wet[i].n)continue;
+                peers[i]->measuredIn=before[i].riskBefore;
+                peers[i]->measuredOut=after[i].riskBefore;
+            }
+            return active;
+        }
+        if(op==Variant)set(Seed,float((num(Seed)*73+41)%10000));
+        auto plans=op==Build?optimise(data):std::vector<Plan>{};
+        int changed=0;
+        for(size_t i=0;i<peers.size();++i){
+            auto p=peers[i];
+            p->capture.enabled.store(false);
+            p->measuredIn=-1;p->measuredOut=-1;p->audit.store(false);
+            if(op==Undo){
+                if(!p->previous.isEmpty()){
+                    MemoryBlock tmp;p->getStateInformation(tmp);
+                    p->setStateInformation(p->previous.getData(),int(p->previous.getSize()));
+                    p->previous.swapWith(tmp);++changed;
+                }
+                continue;
+            }
+            if(op==Build&&!data[i].n)continue;
+            p->getStateInformation(p->previous);
+            if(op==Build){
+                p->apply(plans[i],data[i]);
+            }
+            for(int j:{Power,Scene,Then,Seed,Space,Motion})p->set(j,get(j));
+            ++changed;
+        }
+        return changed;
+    }
+};
+}
+#include "Editor.h"
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new home::Node();}

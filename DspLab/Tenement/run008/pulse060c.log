@@ -1,0 +1,38 @@
+PulseTest.cpp
+44100 mode 0 events 2 attack/body/tail 3.98119 0 0
+44100 mode 1 events 2 attack/body/tail 0 -2.99998 0
+44100 mode 2 events 2 attack/body/tail -0.00459186 0 -5.99997
+44100 mode 3 events 1 attack/body/tail 0 0 0
+44100 mode 4 events 2 attack/body/tail -0.0024121 0 -2.99998
+44100 mode 5 events 0 attack/body/tail 0 0 0
+44100 mode 6 events 0 attack/body/tail 0 0 0
+repeated 250ms, detected 8
+808 + click sustained change dB 0
+48000 mode 0 events 2 attack/body/tail 3.98097 0 0
+48000 mode 1 events 2 attack/body/tail 0 -2.99998 0
+48000 mode 2 events 2 attack/body/tail -0.00465253 0 -5.99997
+48000 mode 3 events 1 attack/body/tail 0 0 0
+48000 mode 4 events 2 attack/body/tail -0.00244397 0 -2.99998
+48000 mode 5 events 0 attack/body/tail 0 0 0
+48000 mode 6 events 0 attack/body/tail 0 0 0
+repeated 250ms, detected 8
+808 + click sustained change dB 0
+96000 mode 0 events 2 attack/body/tail 3.98106 0 0
+96000 mode 1 events 2 attack/body/tail 0 -2.99996 0
+96000 mode 2 events 2 attack/body/tail -0.00457842 0 -5.99994
+96000 mode 3 events 1 attack/body/tail 0 0 0
+96000 mode 4 events 2 attack/body/tail -0.00240388 0 -2.99996
+96000 mode 5 events 0 attack/body/tail 0 0 0
+96000 mode 6 events 0 attack/body/tail 0 0 0
+repeated 250ms, detected 8
+808 + click sustained change dB 0
+192000 mode 0 events 2 attack/body/tail 3.9811 0.000119079 0.000119079
+192000 mode 1 events 2 attack/body/tail 0 -2.99992 0
+192000 mode 2 events 2 attack/body/tail -0.00454703 0 -5.99988
+192000 mode 3 events 1 attack/body/tail 0 0 0
+192000 mode 4 events 2 attack/body/tail -0.00238684 0 -2.99992
+192000 mode 5 events 0 attack/body/tail 0 0 0
+192000 mode 6 events 0 attack/body/tail 0 0 0
+repeated 250ms, detected 8
+808 + click sustained change dB 0
+PASS phase isolation, retriggers, linked stereo, sustain, authority, bypass, sparse learn

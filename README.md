@@ -8,6 +8,12 @@ Windows x64 · C++20 · JUCE 8.0.6 · исследования C++ / Rust / Pyth
 
 ![Chaos — Разлом](References/Chaos/RU1.png)
 
+## Tenement 0.6.0
+
+[Multitrack mixing assistant](Tenement/) · [Quick start](Tenement/Quickstart.md) · [DSP and tests](Tenement/Pulse-060.md)
+
+![Tenement · Pulse](Tenement/QA/pulse.png)
+
 ## Afterlight Night HQ 1.0.0
 
 [Компрессор KillingCNS](AfterlightHQ/) · [Измерения и ограничения](AfterlightHQ/Night-HQ-100.md)

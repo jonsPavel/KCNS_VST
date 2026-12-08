@@ -1,0 +1,23 @@
+Checks.cpp
+PASS display gesture, state recall and DEQ controls
+linked 4 tracks. active frames=49 bands=3,0
+Desk 48k/128 p99 us 19.7 1k stereo LUFS -19.9933 dBTP -20
+role 1 estimate 0.480797 -> 0.304717 replay 0.480797 -> 0.367183
+role 4 estimate 0.514591 -> 0.391968 replay 0.514591 -> 0.416551
+PASS migration of nonzero 40 ms curve to 4 x 10 ms
+PASS recall, null, isolation, collision, A/B, desk removal
+PASS processor sidechain L/R dB -11.9288
+PASS Blade processor external key L/R dB -5.99989
+PASS Whisper Learn from TTS, threshold -33.6
+Pulse learned role=4 hits=8 dB 1.5 -0.7 -0.5
+Pulse learned role=6 hits=8 dB 0.7 -0.3 0
+PASS ten linked tracks, 4 scenes
+mode=0 32 serial processors, 48k/64 n=500 us median=229 p99=257.2 max=301.7 missed=0
+mode=0 32 serial processors, 48k/128 n=500 us median=458.1 p99=504.4 max=588.9 missed=0
+mode=0 32 serial processors, 48k/512 n=500 us median=1881 p99=3196.2 max=3287.9 missed=0
+mode=1 32 serial processors, 48k/64 n=500 us median=276.4 p99=432.6 max=686.8 missed=0
+mode=1 32 serial processors, 48k/128 n=500 us median=547.4 p99=733.2 max=902.7 missed=0
+mode=1 32 serial processors, 48k/512 n=500 us median=2219.3 p99=4113.6 max=4205.2 missed=0
+mode=2 32 serial processors, 48k/64 n=500 us median=332.4 p99=476.6 max=535.3 missed=0
+mode=2 32 serial processors, 48k/128 n=500 us median=661.2 p99=843 max=949.5 missed=0
+mode=2 32 serial processors, 48k/512 n=500 us median=2693.4 p99=3645.3 max=4264.6 missed=0
