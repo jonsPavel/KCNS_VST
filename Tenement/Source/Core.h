@@ -12,7 +12,7 @@ using Bands=std::array<float,B>;
 using Curve=std::array<int,N>;
 using Auditory=std::array<float,16>;
 using Quarters=std::array<float,4>;
-struct Frame{int time=-1; Bands e{}; Auditory bands{}; float peak=0,correlation=0,balance=0; Quarters shortPower{}; float full=0,hp=0;};
+struct Frame{int time=-1; Bands e{}; Auditory bands{}; float peak=0,correlation=0,balance=0; Quarters shortPower{}; float full=0,hp=0;int sampleCount=0;Quarters shortLow{};std::array<Bands,4> slices{};};
 // Broad overlapping analysis channels on an ERB-number grid. Not an SPL model.
 struct Ear{
     Auditory g{},a1{},a2{},z1[2]{},z2[2]{},power{};
@@ -49,8 +49,18 @@ struct Capture{
     std::atomic<int> count{0}, request{0};
     std::atomic<int> seen{0}; int last=-1, samples=0;
     double highEnergy=0;
-    Bands acc{};
-    Quarters energy{};
+    Bands acc{};std::array<Bands,4> slices{};
+    Auditory snapshot{};
+    int slice=-1;
+    void closeSlice(){
+        if(slice<0)return;
+        constexpr int group[]={0,1,1,2,2,3,3,3,4,4,4,4,5,5,5,5};
+        for(int b=0;b<16;b++){
+            slices[slice][group[b]]+=.5f*(ear.power[b]-snapshot[b]);
+            snapshot[b]=ear.power[b];
+        }
+    }
+    Quarters energy{},lowEnergy{};
     std::array<int,4> lengths{};
     std::atomic<bool> enabled{false};
     void arm(){request.fetch_add(1);enabled.store(true);}
@@ -64,17 +74,21 @@ struct Capture{
             if(samples){
                 int i=count.load(std::memory_order_relaxed);
                 for(float& x:acc)x/=samples;
-                auto& f=frames[i];f={last,acc};
-                for(int q=0;q<4;q++)f.shortPower[q]=energy[q]/std::max(1,lengths[q]);
+                auto& f=frames[i];f={last,acc};f.sampleCount=samples;
+                for(int q=0;q<4;q++){f.shortPower[q]=energy[q]/std::max(1,lengths[q]);f.shortLow[q]=lowEnergy[q]/std::max(1,lengths[q]);}
+                closeSlice();
+                for(int q=0;q<4;q++)for(int j=0;j<B;j++)f.slices[q][j]=slices[q][j]/std::max(1,lengths[q]);
                 f.full=.5f*(ear.ll+ear.rr)/samples;f.hp=float(highEnergy/samples);
                 f.balance=(ear.rr-ear.ll)/(ear.ll+ear.rr+1.e-20f);f.peak=ear.peak;f.correlation=std::clamp(ear.lr/std::sqrt(ear.ll*ear.rr+1.e-22f),-1.f,1.f);
                 for(int b=0;b<16;++b)f.bands[b]=ear.power[b]*.5f/samples;
                 count.store(i+1,std::memory_order_release);
             }
             if(last+1!=tick)ear.restart();else ear.clear();
-            acc={};energy={};lengths={};highEnergy=0;samples=0;last=tick;
+            acc={};slice=-1;snapshot={};slices={};energy={};lowEnergy={};lengths={};highEnergy=0;samples=0;last=tick;
         }
-        if(quarter>=0){energy[quarter]+=.5f*(left*left+right*right);++lengths[quarter];}
+        if(quarter>=0&&quarter<4){
+            if(quarter!=slice){closeSlice();slice=quarter;}
+            lowEnergy[quarter]+=.5f*(l[0]*l[0]+r[0]*r[0]);energy[quarter]+=.5f*(left*left+right*right);++lengths[quarter];}
         highEnergy+=high;ear.push(left,right);
         for(int i=0;i<B;++i)acc[i]+=.5f*(l[i]*l[i]+r[i]*r[i]);
         ++samples;
@@ -100,14 +114,18 @@ struct Stats{
         if(n)level=std::sqrt(level/n);
     }
 };
+#include "Relay.h"
 struct Plan{
     std::array<float,3> eq{};
     float width=1,riskBefore=0,riskAfter=0;
     float trim=0,pan=0,depth=0; int band=0;
     Curve tick{},env{};int count=0;
     std::array<uint32_t,N> fine{};
+    std::vector<uint64_t> voice;
+    std::vector<RelayFrame> relay;
 };
 inline float sat(float x){return std::clamp(x,0.f,1.f);}
+#include "Voice.h"
 inline float weight(int role){
     constexpr float w[]={1,1,.46f,.72f,.94f,.77f,.86f,.65f,.42f,1,1};
     return w[role];
@@ -158,14 +176,25 @@ inline Plan solve(const std::vector<Stats>& data,int idx,int rank){
     return p;
 }
 #include "Courtyard.h"
+#include "RelayControls.h"
 struct Settings{
     int role=0,scene=0,seed=0,band=0;
     float amount=0,trim=0,pan=0,cut=0,space=0,motion=0,key=0;
     float early=0,guard=0;bool roomKey=false;
     bool then=true;
+    Bands voice{},independent{};
+    bool splitYield=false;
+    unsigned enabledBands=63;
+    std::array<RelayControl,B> controls{};
+    void select(const RelayFrame& f,int tick,int q){
+        splitYield=f.matches(tick,role,band);
+        if(splitYield)for(int j=0;j<B;j++)independent[j]=f.value(j,q);
+    }
 };
 struct Engine{
     Courtyard yard;
+    float removedL=0,removedR=0;
+    Bands externalCut{};
     float sr=48000,alpha[5]{},lp[2][5]{},smooth=0,env=0,sc=0,wetLP[2]{},phase=0;
     float trim=1,pan=0,cut[B]{},room=0,move=0,width=1,tone=0,pole=0;
     float allpass[2][4]{},phMix=0,echoDelay[2]{.14f,.19f},feedback=.38f,shade=.25f;
@@ -177,7 +206,7 @@ struct Engine{
     void clear(){
         clearFx();for(auto& row:lp)for(auto& z:row)z=0;
         pos=age=0;smooth=env=sc=phase=room=move=tone=pan=wetLP[0]=wetLP[1]=0;
-        trim=width=1;for(auto& z:cut)z=0;
+        trim=width=1;externalCut={};for(auto& z:cut)z=0;
     }
     std::vector<float> mem[2];
     void prepare(double fs){
@@ -200,6 +229,7 @@ struct Engine{
     }
     void process(float& L,float& R,float key,const Settings& s,float curve,float gain,
                  Capture& cap,int tick,int quarter=-1,float eventGain=1.f,float high=0){
+        removedL=removedR=0;
         Bands a=split(L,0),b=split(R,1);
         cap.record(tick,a,b,L,R,quarter,high);
         float q=s.amount;
@@ -222,10 +252,16 @@ struct Engine{
         pan+=pole*(q*s.pan-pan);
         float darkness=(s.then?.084f:0)+(scene==2?.19f:0);
         tone+=pole*(darkness*q-tone);
+        float beforeL=L,beforeR=R;
         for(int j=0;j<B;++j){
-            float target=q*std::max(j==s.band?reduction:0.f,duck*(low?(j<2?1.f:0.f):1.f));
-            cut[j]+=pole*(target-cut[j]);L-=a[j]*cut[j];R-=b[j]*cut[j];
+            float learned=s.splitYield?s.cut*s.independent[j]:(j==s.band?reduction:reduction*s.voice[j]);
+            if(!(s.enabledBands&(1u<<j)))learned=0;
+            const auto& control=s.controls[j];
+            float ext=q*(duck*(low?(j<2?1.f:0.f):1.f));
+            cut[j]=control.step(cut[j],externalCut[j],ext,q*control.target(learned),pole);
+            L-=a[j]*cut[j];R-=b[j]*cut[j];
         }
+        removedL=beforeL-L;removedR=beforeR-R;
         L-=tone*a[5];R-=tone*b[5];
         L*=eventGain;R*=eventGain;
         float m=.5f*(L+R),d=.5f*(L-R);

@@ -402,6 +402,11 @@ int main(){
         CHECK(panel->group(Node::Report)<0)
         std::cout<<"PASS gain invariance, mute, mismatched timing, rearm, block sizes, HP 150"<<std::endl;
     }
+    #include "Core/DeskTests.inc"
+    #include "StructureTests.inc"
+    #include "SectionsTests.inc"
+    #include "ReviewTests.inc"
+    #include "SpeechReview.inc"
     demo(clk);std::vector<std::unique_ptr<Node>> nodes;
     for(int j=0;j<32;++j){auto n=make(Guitar);n->set(Power,100);n->set(Scene,3);nodes.push_back(std::move(n));}
     for(int mode:{0,1,2})for(int size:{64,128,512}){

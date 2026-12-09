@@ -1,0 +1,9 @@
+pass 0 lead vs doubles mono 2.3729458 lead vs all others mono -6.4957085 bass vs kick 9.2214775
+pass 1 lead vs doubles mono 5.11355 lead vs all others mono -4.833214 bass vs kick 6.3183937
+pass 2 lead vs doubles mono 5.148754 lead vs all others mono -4.8542385 bass vs kick 6.3183975
+trim for listening -1.6000000000000014 LUFS/dBTP (-18.0, -6.8) LR 1.0
+trim for listening 0.0 LUFS/dBTP (-18.0, -6.3) LR 0.9979561363858945
+relative null to raw -19.06454171097485
+trim for listening 0.10000000000000142 LUFS/dBTP (-18.0, -6.3) LR 0.9979452425881136
+relative null to raw -19.00977263862073
+relative null new vs prior -49.98240283651889

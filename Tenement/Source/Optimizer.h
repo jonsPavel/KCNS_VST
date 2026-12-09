@@ -1,5 +1,7 @@
 #pragma once
 #include "Core.h"
+#include "RoleBalance.h"
+#include "DrumKey.h"
 
 // Called by Build, never by processBlock. All stored energies are linear powers.
 // The 16 positions sample the ERB-number axis sparsely. This is a relative
@@ -144,6 +146,7 @@ inline float evaluate(const Stats& a,const Lane& lane,const std::vector<Window>&
                 }
                 if(loss<best){best=loss;p.depth=d;}
             }
+            if(p.depth>0&&Voice::eligible(a.role))p.voice.resize(a.n);
             if(p.depth>0)for(int i=0;i<a.n;++i){
                 p.tick[i]=a.f[i].time;
                 for(int q=0;q<4;++q){
@@ -151,12 +154,15 @@ inline float evaluate(const Stats& a,const Lane& lane,const std::vector<Window>&
                     p.fine[i]|=uint32_t(v)<<(8*q);p.env[i]+=v;
                 }
                 p.env[i]=(p.env[i]+2)/4;
+                if(!p.voice.empty()&&p.fine[i])
+                    p.voice[i]=Voice::encode(p.tick[i],a.role,p.band,activity[i]);
                 ++p.count;
             }
         }
     }
     return sat(cost/(total+1.e-12f));
 }
+#include "RelayBuild.h"
 } // namespace collective
 
 inline std::vector<Plan> optimise(const std::vector<Stats>& data){
@@ -164,16 +170,20 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data){
     std::vector<Plan> plans(data.size());
     std::vector<Lane> lanes(data.size());
     std::vector<int> times;
-    std::vector<float> refs;
-    for(auto& a:data)if(valid(a)){
-        refs.push_back(20*std::log10(a.level/weight(a.role)));
+    balance::Reference reference;
+    std::vector<balance::Level> levels(data.size());
+    int sources=0;
+    for(size_t i=0;i<data.size();++i)if(valid(data[i])){
+        const auto& a=data[i];
+        levels[i]=balance::estimate(a);
+        reference.add(a.role,levels[i]);++sources;
         for(int i=0;i<a.n;++i)times.push_back(a.f[i].time);
     }
-    if(refs.size()<2)return plans;
-    std::sort(refs.begin(),refs.end());
-    float centreDb=.5f*(refs[(refs.size()-1)/2]+refs[refs.size()/2]);
+    if(sources<2)return plans;
+    float centreDb=reference.centre();
     std::sort(times.begin(),times.end());
     times.erase(std::unique(times.begin(),times.end()),times.end());
+    auto sharedTarget=rolePenalty(data,times,&levels);
     std::vector<Window> mix(times.size());
     int ranks[Desk]{};
     for(size_t j=0;j<data.size();++j){
@@ -188,7 +198,7 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data){
             // Smoothly reach full salience at -15 dB.
             if(a.role==Kick||a.role==Lead){
                 float framePower=0;for(float x:f.e)framePower+=x;
-                float u=sat((framePower/(a.level*a.level+1.e-15f)-.001f)/.03062f);
+                float u=sat((framePower/(levels[j].rms*levels[j].rms+1.e-15f)-.001f)/.03062f);
                 auto& value=a.role==Kick?mix[pos].hitActivity:mix[pos].vocalActivity;
                 value=std::max(value,u*u*(3.f-2.f*u));
             }
@@ -199,16 +209,16 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data){
             auto& slots=a.role==Lead?w.vocal:a.role==Kick?w.hit:a.role==Bass?w.bottom:w.back;
             auto shape=profile(f);
             float activity=0;for(float z:f.e)activity+=z;
-            float strength=sat((activity/(a.level*a.level+1.e-15f)-.001f)/.03062f);
+            float strength=sat((activity/(levels[j].rms*levels[j].rms+1.e-15f)-.001f)/.03062f);
             for(int q=0;q<4;++q)slots[q]=std::max(slots[q],shape[q]*strength);
             auto e=context(a,i);
             for(int k=0;k<16;++k)group[k]+=e[k];
         }
         lane.coherence/=a.n;
         if(a.amount<=0)continue;
-        float delta=centreDb-20*std::log10(a.level/weight(a.role));
+        float delta=centreDb-20*std::log10(levels[j].rms/weight(a.role))-sharedTarget[j];
         float cap=std::clamp(20*std::log10(.89f/std::max(.01f,lane.peak)),0.f,1.25f);
-        if(a.role==FX||a.n<4)cap=0;
+        if(a.role==FX||levels[j].support<4)cap=0;
         p.trim=std::clamp(.34f*delta,-3.5f,cap);
         if(a.role==Double||a.role==Guitar||a.role==Synth||a.role==FX){
             float side=(ranks[a.role]++%2?-1.f:1.f);
@@ -219,6 +229,8 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data){
     }
     for(size_t j=0;j<data.size();++j)if(valid(data[j]))
         plans[j].riskBefore=evaluate(data[j],lanes[j],mix,&plans[j]);
+    drumkey::apply(data,plans);
+    relay::build(data,lanes,levels,times.size(),plans);
     // Estimate the combined result after all simultaneous controls. This
     // intentionally omits downstream non-linear processing and phase sums.
     for(auto& w:mix){w.lead={};w.bed={};w.kick={};w.bass={};}
@@ -235,12 +247,17 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data){
         for(int i=0;i<a.n;++i){
             auto& group=mix[lanes[j].index[i]].group(a.role);
             auto e=context(a,i);
-            float g2=0;
+            auto weights=Voice::decode(p.voice.empty()?0:p.voice[i],a.f[i].time,a.role,p.band);
+            weights[p.band]=1;
+            Bands g2{};
             for(int u=0;u<4;++u){
-                float g=1-q*p.depth*float((p.fine[i]>>(8*u))&255)/255.f;
-                g2+=.25f*g*g;
+                float d=q*p.depth*float((p.fine[i]>>(8*u))&255)/255.f;
+                for(int j=0;j<B;j++){
+                    float g=1-(p.relay.empty()?d*weights[j]:q*p.depth*p.relay[i].value(j,u));
+                    g2[j]+=.25f*g*g;
+                }
             }
-            for(int k=0;k<16;++k)group[k]+=e[k]*gain[k]*(broad[k]==p.band?g2:1.f);
+            for(int k=0;k<16;++k)group[k]+=e[k]*gain[k]*g2[broad[k]];
         }
     }
     for(size_t j=0;j<data.size();++j)if(valid(data[j]))

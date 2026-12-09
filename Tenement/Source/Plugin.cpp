@@ -9,6 +9,9 @@
 #include "Timbre.h"
 #include "Meter.h"
 #include "Optimizer.h"
+#include "Review.h"
+#include "Sections.h"
+#include "Structure.h"
 using namespace juce;
 namespace home {
 enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Band,Cut,Language,
@@ -16,7 +19,8 @@ enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Ba
     BladeOn,BladeKey,BladeLow,BladeMid,BladeHigh,DepthLow,DepthMid,DepthHigh,
     WhisperOn,WhisperThreshold,WhisperRange,WhisperGuard,WhisperLearn,
     PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,
-    BasementOn,SubDb,Translate,CenterBass,BasementLearn,Early,RoomGuard,RoomKey,YardLearn,QuickBass,Count};
+    BasementOn,SubDb,Translate,CenterBass,BasementLearn,Early,RoomGuard,RoomKey,YardLearn,QuickBass,RelayOn,Gate0,Gate1,Gate2,Gate3,Gate4,Gate5,
+    RelDepth0,RelDepth1,RelDepth2,RelDepth3,RelDepth4,RelDepth5,RelRange0,RelRange1,RelRange2,RelRange3,RelRange4,RelRange5,RelAttack0,RelAttack1,RelAttack2,RelAttack3,RelAttack4,RelAttack5,RelRelease0,RelRelease1,RelRelease2,RelRelease3,RelRelease4,RelRelease5,Count};
 struct Spec{const char* id;const char* name;float lo,hi,step,initial;};
 static constexpr Spec spec[]={
 {"role","Role",0,10,1,0},{"group","Room",0,32,1,0},{"power","Authority",0,100,.1f,0},
@@ -43,7 +47,35 @@ static constexpr Spec spec[]={
 {"basement_learn","Basement learn on build",0,1,1,0},
 {"early","Courtyard reflections",0,100,.1f,0},{"room_guard","Courtyard guard dB",0,12,.1f,0},
 {"room_key","Courtyard external key",0,1,1,0},{"yard_learn","Courtyard learn on build",0,1,1,0},
-{"short_notes","Basement short notes",0,1,1,0}};
+{"short_notes","Basement short notes",0,1,1,0},
+{"relay","Relay enabled",0,1,1,1},
+{"relay0","Relay sub",0,1,1,1},{"relay1","Relay bass",0,1,1,1},
+{"relay2","Relay body",0,1,1,1},{"relay3","Relay mids",0,1,1,1},
+{"relay4","Relay presence",0,1,1,1},{"relay5","Relay air",0,1,1,1},
+{"relay_depth0","Relay 1 Depth",0,150,1,100},
+{"relay_depth1","Relay 2 Depth",0,150,1,100},
+{"relay_depth2","Relay 3 Depth",0,150,1,100},
+{"relay_depth3","Relay 4 Depth",0,150,1,100},
+{"relay_depth4","Relay 5 Depth",0,150,1,100},
+{"relay_depth5","Relay 6 Depth",0,150,1,100},
+{"relay_range0","Relay 1 Range",0,12.1f,.1f,12.1f},
+{"relay_range1","Relay 2 Range",0,12.1f,.1f,12.1f},
+{"relay_range2","Relay 3 Range",0,12.1f,.1f,12.1f},
+{"relay_range3","Relay 4 Range",0,12.1f,.1f,12.1f},
+{"relay_range4","Relay 5 Range",0,12.1f,.1f,12.1f},
+{"relay_range5","Relay 6 Range",0,12.1f,.1f,12.1f},
+{"relay_attack0","Relay 1 Attack",1,100,1,9},
+{"relay_attack1","Relay 2 Attack",1,100,1,9},
+{"relay_attack2","Relay 3 Attack",1,100,1,9},
+{"relay_attack3","Relay 4 Attack",1,100,1,9},
+{"relay_attack4","Relay 5 Attack",1,100,1,9},
+{"relay_attack5","Relay 6 Attack",1,100,1,9},
+{"relay_release0","Relay 1 Release",1,500,1,9},
+{"relay_release1","Relay 2 Release",1,500,1,9},
+{"relay_release2","Relay 3 Release",1,500,1,9},
+{"relay_release3","Relay 4 Release",1,500,1,9},
+{"relay_release4","Relay 5 Release",1,500,1,9},
+{"relay_release5","Relay 6 Release",1,500,1,9}};
 static_assert(std::size(spec)==Count);
 using State=AudioProcessorValueTreeState;
 static State::ParameterLayout layout(){
@@ -106,11 +138,37 @@ struct Node:AudioProcessor {
     std::atomic<float> measuredIn{-1},measuredOut{-1};
     float postFilters[2][5]{};
     std::array<std::atomic<int64_t>,N> timeline{};
+    std::array<std::atomic<uint64_t>,N> voiceLane{};
+    std::array<RelaySlot,N> relayLane{};
+    std::atomic<float> relayMeter[B]{};
+    std::atomic<int> relayDriver[B]{};
+    std::atomic<bool> hearRelay{false},relayLive{false};
+    float relayMix=0;
+    std::array<RelayControl,B> relayCache{};
     std::atomic<bool> timed{false};
     std::atomic<float> meter{0},post{0};
     std::atomic<bool> keyConnected{false};
     int64_t clock=0;
     MemoryBlock previous;
+    Review review;
+    Structure form;
+    bool hasForm()const{
+        return form.count && num(RoleId)==Desk && form.house==num(Group) && form.generation==stateGeneration.load();
+    }
+    Sections sections;
+    std::atomic<int> auditDesk{0},auditionOwner{0}, auditionStart{0}, auditionEnd{0}, auditionHouse{0};
+    std::atomic<float> auditionCut{0};
+    std::atomic<bool> heardTrial{false},automationChanged{false};
+    std::atomic<uint64_t> checkSettings{0};
+    std::atomic<unsigned> stateGeneration{0};
+    uint64_t signature()const{
+        uint64_t h=1469598103934665603ULL;
+        for(int j=0;j<Count;j++)if(j!=Language){
+            auto x=get(j);uint32_t bits=0;std::memcpy(&bits,&x,sizeof(bits));
+            h=(h^bits)*1099511628211ULL;
+        }
+        return h^stateGeneration.load();
+    }
     inline static std::atomic<int> next{0};
     int number=++next;
     Node():AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true)
@@ -118,7 +176,7 @@ struct Node:AudioProcessor {
         for(int i=0;i<Count;i++)params[i]=state.getRawParameterValue(spec[i].id);
         ScopedLock g(registry().lock);registry().nodes.push_back(this);
     }
-    ~Node() override{ScopedLock g(registry().lock);std::erase(registry().nodes,this);}
+    ~Node() override{ScopedLock g(registry().lock);stopTrial();std::erase(registry().nodes,this);}
     float get(int i)const{return params[i]->load(std::memory_order_relaxed);}
     int num(int i)const{return int(std::round(get(i)));}
     Rack rack()const{return {get(LoGain),get(MidGain),get(HiGain),get(Thresh),get(Ratio),get(Spread)*.01f,
@@ -145,7 +203,7 @@ struct Node:AudioProcessor {
         &&(k.isDisabled()||k==AudioChannelSet::mono()||k==AudioChannelSet::stereo());
     }
     void clearWhisper(){
-        monitorRemoved=false;whisper.reset();historyPeak=0;historyCount=0;historyEnd=0;
+        hearRelay=false;relayMix=0;monitorRemoved=false;whisper.reset();historyPeak=0;historyCount=0;historyEnd=0;
         for(auto& v:reductionHistory)v=0;
     }
     void prepareToPlay(double fs,int)override{
@@ -157,6 +215,14 @@ struct Node:AudioProcessor {
     }
     void reset()override{engine.clear();modules.reset();blade.reset();clearWhisper();resetPulse();wasMetering=false;clock=0;}
     void releaseResources()override{}
+    unsigned relayMask()const{
+        unsigned mask=0;
+        if(num(RelayOn))for(int k=0;k<B;k++)if(num(Gate0+k)&&get(RelDepth0+k)>0&&get(RelRange0+k)>0)mask|=1u<<k;
+        return mask;
+    }
+    int64_t sectionCoverage(int t)const{
+        return relayLane[t%N].load().coverage(timeline[t%N].load(),t,num(RoleId),num(Band),relayMask());
+    }
     void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{
         ScopedNoDenormals nd;
         auto n=buf.getNumSamples();if(!n||!engine.len)return;
@@ -169,6 +235,7 @@ struct Node:AudioProcessor {
         const bool collecting=capture.enabled.load();
         if(collecting)capture.begin();
         const bool checking=audit.load();
+        if(checking&&running&&checkSettings.load()!=signature())automationChanged=true;
         if(checking && rendered.seen.load()!=rendered.request.load()){
             rendered.begin();
             for(auto& f:auditHP)f.set(engine.sr,150,true);
@@ -200,6 +267,20 @@ struct Node:AudioProcessor {
         }
         s.trim=get(Trim);s.pan=.01f*get(Pan);s.band=num(Band);s.cut=get(Cut)*.01f;
         s.space=get(Space)*.01f;s.motion=get(Motion)*.01f;s.key=get(Key)*.008f;
+        const float baseCut=s.cut;
+        s.enabledBands=relayMask();
+        for(int k=0;k<B;k++){
+            relayCache[k].set(engine.sr,get(RelDepth0+k),get(RelRange0+k),get(RelAttack0+k),get(RelRelease0+k));
+        }
+        s.controls=relayCache;
+        const bool listenRelay=allowSpeaker&&hearRelay.load()&&s.amount>0;
+        if(!allowSpeaker)relayMix=0;
+        RelayFrame row;
+        const bool previewCut=checking&&collecting&&have&&running&&!isNonRealtime()&&
+            auditionOwner.load()!=0&&auditionHouse.load()==num(Group)&&!automationChanged.load();
+        const int fromTick=previewCut?auditionStart.load():0,toTick=previewCut?auditionEnd.load():0;
+        const int trialExtra=previewCut?int(auditionCut.load()):0;
+        bool used=false;
         float gain=std::pow(10.f,s.trim*s.amount*.05f);
         bool stereo=getMainBusNumOutputChannels()==2;
         auto* l=buf.getWritePointer(0);auto* r=stereo?buf.getWritePointer(1):nullptr;
@@ -213,10 +294,23 @@ struct Node:AudioProcessor {
             int sub=clock<0?-1:int(double(clock)*100./engine.sr);
             int tick=sub<0?-1:sub/4;
             if(sub!=old){
-                old=sub;curve=0;
+                old=sub;curve=0;s.voice={};s.splitYield=false;row={};
+                s.cut=baseCut;
                 if(have&&tick>=0){
                     auto z=timeline[tick%N].load(std::memory_order_relaxed);
-                    if((z>>32)==int64_t(tick)+1)curve=float((z>>(8*(sub%4)))&255)/255;
+                    row=relayLane[tick%N].load();
+                    s.select(row,tick,sub%4);
+                    if((row.header>>32)==uint64_t(tick)+1&&int((row.header>>28)&15)!=s.role)z=0;
+                    if(s.splitYield||Sections::covered(z,tick)){
+                        s.voice=Voice::decode(voiceLane[tick%N].load(std::memory_order_relaxed),tick,s.role,s.band);
+                        curve=float((z>>(8*(sub%4)))&255)/255;
+                        int extra=sections.extra(tick,s.role,s.band);
+                        auto covered=row.coverage(z,tick,s.role,s.band,s.enabledBands);
+                        if(previewCut&&tick>=fromTick&&tick<toTick&&sections.eligible(covered,tick)){
+                            extra=trialExtra;used|=((covered>>(8*(sub%4)))&255)!=0;
+                        }
+                        s.cut=Sections::depth(baseCut,extra);
+                    }
                 }
             }
             float kl=nk?valid(aux.getSample(0,i)):0.f,kr=nk>1?valid(aux.getSample(1,i)):kl;
@@ -248,6 +342,10 @@ struct Node:AudioProcessor {
                     historyEnd.store(index+1,std::memory_order_release);historyPeak=0;historyCount=0;
                 }
             }
+            relayMix+=engine.pole*((listenRelay?1.f:0.f)-relayMix);
+            if(relayMix>1.e-6f){
+                a+=relayMix*(engine.removedL-a);b+=relayMix*(engine.removedR-b);
+            }
             if(inspect){
                 auto bands=[&](float x,int channel){
                     Bands v;float prev=0;
@@ -268,6 +366,12 @@ struct Node:AudioProcessor {
             if(r){l[i]=a;r[i]=b;}else l[i]=.5f*(a+b);
             out=std::max(out,std::max(std::abs(a),std::abs(b)));
         }
+        relayLive=s.splitYield;
+        for(int k=0;k<B;k++){
+            relayMeter[k]=engine.cut[k];
+            relayDriver[k]=s.splitYield&&s.independent[k]>0&&(s.enabledBands&(1u<<k))?row.driver(k):Off;
+        }
+        if(used)heardTrial=true;
         meter.store(in);post.store(out);
         if(bc.on||!basement.idle){
             auto& z=basement;
@@ -282,7 +386,29 @@ struct Node:AudioProcessor {
         auto tree=state.copyState();MemoryOutputStream os;
         for(auto& x:timeline)os.writeInt64(x.load());
         tree.setProperty("curve",os.getMemoryBlock().toBase64Encoding(),nullptr);
-        tree.setProperty("version",7,nullptr);
+        bool scoped=sections.any();
+        bool layered=false;
+        MemoryOutputStream voiceData;
+        for(auto& cell:voiceLane){
+            auto v=cell.load();layered|=v!=0;voiceData.writeInt64(int64_t(v));
+        }
+        MemoryOutputStream independent;
+        bool hasRelay=false;
+        for(int i=0;i<N;i++){
+            auto f=relayLane[i].load();
+            if(!f.header)continue;
+            hasRelay=true;
+            independent.writeInt64(int64_t(f.header));
+            for(int k=0;k<3;k++)independent.writeInt64(int64_t(f.word(k)));
+        }
+        if(hasRelay)tree.setProperty("relayData",independent.getMemoryBlock().toBase64Encoding(),nullptr);
+        tree.setProperty("version",hasRelay?10:layered?9:(scoped?8:7),nullptr);
+        if(layered)tree.setProperty("voiceLane",voiceData.getMemoryBlock().toBase64Encoding(),nullptr);
+        if(scoped){
+            MemoryOutputStream local;
+            for(const auto& v:sections.entries)local.writeInt64(int64_t(v.load()));
+            tree.setProperty("sections",local.getMemoryBlock().toBase64Encoding(),nullptr);
+        }
         tree.setProperty("riskIn",riskIn.load(),nullptr);tree.setProperty("riskOut",riskOut.load(),nullptr);
         for(int i=0;i<16;++i)tree.setProperty(Identifier("ear"+String(i)),spectrum[i].load(),nullptr);
         if(auto xml=tree.createXml())copyXmlToBinary(*xml,dst);
@@ -293,7 +419,50 @@ struct Node:AudioProcessor {
             if(!b.fromBase64Encoding(tree["curve"].toString())||b.getSize()!=N*8)return;
             MemoryInputStream is(b,false);
             int version=int(tree.getProperty("version",1));
-            if(version>7)return;
+            if(version>10)return;
+            std::vector<RelayFrame> saved(N);
+            if(version==10){
+                MemoryBlock blob;
+                if(!blob.fromBase64Encoding(tree["relayData"].toString())||
+                    !blob.getSize()||blob.getSize()>32*N||blob.getSize()%32)return;
+                MemoryInputStream source(blob,false);
+                for(size_t i=0;i<blob.getSize()/32;i++){
+                    RelayFrame f;f.header=uint64_t(source.readInt64());
+                    if(!f.header)return;
+                    auto slot=((f.header>>32)-1)%N;
+                    for(int k=0;k<3;k++)f.unpack(k,uint64_t(source.readInt64()));
+                    if(!f.valid(int(slot))||saved[slot].header)return;
+                    saved[slot]=f;
+                }
+            }
+            std::array<uint64_t,N> layers{};
+            if(version==9){
+                MemoryBlock blob;
+                if(!blob.fromBase64Encoding(tree["voiceLane"].toString())||blob.getSize()!=N*8)return;
+                MemoryInputStream stream(blob,false);
+                for(int i=0;i<N;++i){
+                    layers[i]=uint64_t(stream.readInt64());
+                    if(!Voice::valid(layers[i],i))return;
+                }
+            }
+            std::array<uint64_t,N> local{};
+            if(version==8||(version>=9&&tree.hasProperty("sections"))){
+                MemoryBlock bytes;
+                if(!bytes.fromBase64Encoding(tree["sections"].toString())||bytes.getSize()!=N*8)return;
+                MemoryInputStream stream(bytes,false);
+                for(int i=0;i<N;i++){
+                    local[i]=uint64_t(stream.readInt64());
+                    if(!Sections::valid(local[i],i))return;
+                }
+            }
+            tree.removeProperty("relayData",nullptr);
+            for(int i=0;i<N;i++)relayLane[i].store(saved[i]);
+            hearRelay=false;
+            tree.removeProperty("voiceLane",nullptr);
+            for(int i=0;i<N;i++)voiceLane[i]=layers[i];
+            tree.removeProperty("sections",nullptr);
+            for(int i=0;i<N;i++)sections.entries[i]=local[i];
+            ++stateGeneration;auditionOwner=0;
             smallSpeaker=false;
             pulseHits=-1;
             monitorRemoved=false;
@@ -345,22 +514,73 @@ struct Node:AudioProcessor {
         for(int j=0;j<3;++j)set(LoGain+j,p.eq[j]);
         set(EqOn,1);set(Spread,p.width*100);set(FieldOn,1);
         set(Trim,p.trim);set(Pan,p.pan*100);set(Band,float(p.band));set(Cut,p.depth*100);
+        sections.clear();++stateGeneration;
         for(auto& x:timeline)x.store(0);
-        for(int i=0;i<p.count;++i)timeline[p.tick[i]%N].store(((int64_t(p.tick[i])+1)<<32)|p.fine[i]);
+        for(auto& x:voiceLane)x.store(0);
+        for(auto& x:relayLane)x.store({});
+        for(int i=0;i<p.count;++i){
+            int slot=p.tick[i]%N;
+            if(!p.relay.empty())relayLane[slot].store(p.relay[i]);
+            if(!p.voice.empty())voiceLane[slot].store(p.voice[i]);
+            timeline[slot].store(((int64_t(p.tick[i])+1)<<32)|p.fine[i]);
+        }
     }
-    enum Action{Listen,Build,Send,Undo,Variant,Check,Report};
+    bool clearLocal(){
+        const ScopedLock lock(registry().lock);
+        if(!sections.any()||audit.load()||capture.enabled.load())return false;
+        // Preserve one coherent Compare point across the whole linked house.
+        for(auto* n:registry().nodes)if(n==this||(num(Group)&&n->num(Group)==num(Group)
+            &&n->num(RoleId)>Off&&n->num(RoleId)<Desk))n->getStateInformation(n->previous);
+        sections.clear();++stateGeneration;timbreReady=false;measuredIn=-1;measuredOut=-1;
+        updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+        return true;
+    }
+    enum Action{Listen,Build,Send,Undo,Variant,Check,Report,Try,Keep,Cancel};
+    #include "ReviewActions.inc"
     int group(Action op){
         const ScopedLock lock(registry().lock);
-        if(num(Group)==0||num(RoleId)!=Desk)return -1;
+        if(op==Listen||op==Build)form={};
+        if(op==Cancel){stopTrial();review={};return 0;}
+        if(op!=Report&&op!=Try&&op!=Keep){stopTrial();review={};}
+        auto fail=[&](int code){
+            if(review.phase==Review::Playing){stopTrial();review.phase=Review::Mismatch;}
+            return code;
+        };
+        if(num(Group)==0||num(RoleId)!=Desk)return fail(-1);
         std::vector<Node*> peers;
         for(auto* p:registry().nodes)if(p!=this&&p->num(Group)==num(Group)){
-            if(p->num(RoleId)==Desk)return -2;
+            if(p->num(RoleId)==Desk)return fail(-2);
             if(p->num(RoleId)>Off&&p->num(RoleId)<Desk)peers.push_back(p);
         }
-        if(peers.empty())return -3;
+        if(peers.empty())return fail(-3);
+        if(op==Try||op==Keep){
+            if(!sameSetup(peers)||(op==Try?review.phase!=Review::Offer:review.phase!=Review::Better)){
+                stopTrial();review.phase=Review::Mismatch;return -5;
+            }
+            auto* node=peers[review.target];
+            if(op==Keep){
+                for(auto* p:peers)p->getStateInformation(p->previous);
+                int amount=int(std::lround(10*(review.to-review.from)));
+                for(int t=review.first;t<review.end;t++){
+                    auto z=node->sectionCoverage(t);
+                    if(node->sections.eligible(z,t))
+                        node->sections.entries[t%N]=Sections::encode(t,review.role,review.band,amount);
+                }
+                ++node->stateGeneration;review.phase=Review::Saved;
+                node->updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+                for(auto* p:peers){p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;}
+                return 1;
+            }
+            node->auditionStart=review.first;node->auditionEnd=review.end;
+            node->auditionHouse=review.house;node->auditionCut=float(std::lround(10*(review.to-review.from)));
+            node->auditionOwner=number;review.phase=Review::Playing;op=Check;
+        }
         if(op==Listen||op==Check){
             for(auto p:peers){
                 p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;
+                if(p->auditionOwner.load()!=number)p->auditionOwner=0;
+                p->auditDesk=op==Check?number:0;
+                p->heardTrial=false;p->automationChanged=false;p->checkSettings=p->signature();
                 if(op==Check)p->rendered.arm();
                 p->capture.arm();p->audit.store(op==Check);
             }
@@ -371,22 +591,23 @@ struct Node:AudioProcessor {
         if(op==Build||op==Report){
             for(size_t i=0;i<peers.size();++i){
                 auto p=peers[i];auto& c=p->capture;
+                if(p->num(RoleId)==Kick)data[i].role=Kick; // Reserve priority even without a usable capture.
                 if(!c.request.load()||c.seen.load()!=c.request.load()||c.count.load()<5||!p->timed.load())continue;
-                data[i].read(c,p->num(RoleId));data[i].amount=.01f*std::min(get(Power),p->get(Limit));active+=data[i].n>0;
+                data[i].read(c,p->num(RoleId));data[i].amount=op==Build?buildAmount(get(Power),p->get(Limit)):0.f;active+=data[i].n>0;
             }
-            if(active<2)return -4;
+            if(active<2)return fail(-4);
         }
         if(op==Report){
             std::vector<Stats> wet(data.size());
             for(size_t i=0;i<peers.size();++i){
                 auto* p=peers[i];auto& c=p->rendered;
-                if(!p->audit.load()||c.seen.load()!=c.request.load())return -4;
+                if(!p->audit.load()||p->auditDesk.load()!=number||c.seen.load()!=c.request.load())return fail(-4);
                 if(data[i].n)wet[i].read(c,p->num(RoleId));
                 wet[i].amount=data[i].amount=0;
             }
             auto before=optimise(data),after=optimise(wet);
             for(size_t i=0;i<peers.size();++i){
-                peers[i]->audit.store(false);
+                peers[i]->audit.store(false);peers[i]->auditDesk=0;
                 peers[i]->capture.enabled.store(false);
                 auto* node=peers[i];
                 node->timbre=Timbre::compare(node->capture,node->rendered);
@@ -395,11 +616,17 @@ struct Node:AudioProcessor {
                 peers[i]->measuredIn=before[i].riskBefore;
                 peers[i]->measuredOut=after[i].riskBefore;
             }
+            ratePass(peers,data,wet,after);
+            stopTrial();
             return active;
         }
         if(op==Variant)set(Seed,float((num(Seed)*73+41)%10000));
         auto plans=op==Build?optimise(data):std::vector<Plan>{};
         if(op==Build){
+            std::vector<Structure::Input> inputs;
+            for(size_t i=0;i<data.size();++i)if(data[i].n)
+                inputs.push_back({&peers[i]->capture,data[i].role});
+            form=Structure::analyse(inputs,num(Group),stateGeneration.load());
             // Preserve existing off-centre sources and place centred layers on
             // the lighter side. Keep the original optimiser for opt-out tracks.
             float bias=0;
@@ -431,6 +658,7 @@ struct Node:AudioProcessor {
             auto p=peers[i];
             p->capture.enabled.store(false);
             p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;p->audit.store(false);
+            p->auditDesk=0;p->auditionOwner=0;
             if(op==Undo){
                 if(!p->previous.isEmpty()){
                     MemoryBlock tmp;p->getStateInformation(tmp);
@@ -439,8 +667,9 @@ struct Node:AudioProcessor {
                 }
                 continue;
             }
-            if(op==Build&&!data[i].n)continue;
+            // Snapshot skipped peers too. Compare must never replay an older pass.
             p->getStateInformation(p->previous);
+            if(op==Build&&(!data[i].n||data[i].amount<=0))continue;
             if(op==Build){
                 p->apply(plans[i],data[i]);
             }

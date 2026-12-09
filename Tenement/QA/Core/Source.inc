@@ -1,0 +1,31 @@
+constexpr int fs=48000,seconds=12,n=seconds*fs,T=10;
+constexpr double tau=6.283185307179586;
+const int roles[T]={Lead,Double,Double,Guitar,Kick,Drums,Bass,Synth,FX,FX};
+std::array<float,T> music(int i){
+    double t=double(i)/fs,b=std::fmod(t,.375),s=std::fmod(t,.75);
+    double roots[]={73.416,65.406,55,49};
+    double ratios[]={2,3,4,4.756828,3,4,6,4};
+    double root=roots[int(t/3)%4],f=root*ratios[int(t/.375)%8];
+    double a=tau*(f*b),z=tau*root*s;
+    double env=(1-std::exp(-400*b))*std::exp(-8*b)*(1-std::exp(-400*(.375-b)));
+    double u=std::fmod(t,3.),q=std::fmod(u,.375);
+    double voice=u>.375&&u<2.25?std::min(1.,q*65)*std::clamp((.295-q)*45.,0.,1.):0;
+    double ph=tau*(root*(q<.3?3:2)*q+.04*std::sin(tau*5*t));
+    double pluck=env*(std::sin(a)+.25*std::sin(a*3)+.2*std::sin(a*2));
+    double bassEnv=std::min(1.,s*90)*std::min(1.,(.75-s)*25);
+    double rise=std::min(1.,t*3)*std::min(1.,(12-t)*4);
+    double noise=std::sin(23.43*i*std::sin(i*.371));
+    std::array<float,T> x{};
+    x[0]=.075*voice*(std::sin(ph)+.35*std::sin(2*ph)+.16*std::sin(5*ph));
+    x[1]=.032*voice*std::sin(ph+.21);
+    x[2]=.03*voice*std::sin(ph-.12+.001*q);
+    x[3]=.083*pluck;
+    x[4]=.16*std::exp(-21*s)*std::sin(tau*(52*s+2*(1-std::exp(-47*s))));
+    x[5]=.041*noise*std::exp(-44*b);
+    x[6]=.083*bassEnv*std::sin(z);
+    x[7]=.045*bassEnv*(std::sin(3*z)+.5*std::sin(4*z+.2)+.31*std::sin(6*z));
+    x[8]=.049*pluck+.008*noise*env;
+    x[9]=.034*pluck+.021*bassEnv*std::sin(6*z+.4);
+    for(float& v:x)v*=rise;
+    return x;
+}

@@ -1,4 +1,15 @@
-# KillingCNS · Tenement 0.9.0
+# KillingCNS · Tenement 0.12.6
+
+In Relay, click the frequency above a meter, then drag Depth, Range, Attack or Release. Shift gives fine adjustment. Reset restores the four defaults on the selected band. The lower On button toggles its learned cuts. External Key stays independent.
+
+Assign Lead, Guitar and Synth in one House. Use Synth for piano and pads. Run Listen and Build again. The Relay tab shows six independent gain envelopes. Click a band to protect it. Hold Delta to hear the removed signal. Yield scales all learned bands. Changing Band selects a single band. Save a separate copy for older builds.
+
+For a stereo kit assign Drums and Bass in the same House. Listen, play a passage containing both, stop and Build. Inspect Band and Yield on Bass. An assigned Kick takes priority even if silent. Set Yield to 0 after Build to bypass the learned reduction.
+
+Assign accurate roles before Build. Multiple tracks of the same role now share one vote in the level reference. Check the result on delicate fades and rare accents.
+
+Build at 0% prepares a plan at each channel ceiling and keeps playback dry. Raise control and use Send. Build skips assignments to tracks with Limit 0. Repeated background roles share level targets when active together. This source revision has not been validated as a Windows plugin.
+
 
 Windows x64 VST3 effect · Test build
 
@@ -9,6 +20,24 @@ Windows x64 VST3 effect · Test build
 3. Add one Desk before mastering. Select Balance and try 35–40% control. Press Listen, play a busy 10–60 second section without looping, stop and press Build. The host must supply transport time. Build updates level, pan, the learned reduction curve, Glass and Courtyard. Blade stays under manual control.
 4. Replay the same section. Use Send after changing a scene or control on the Desk. Compare toggles the two latest track states without loudness matching. Send 0% for the original signal after smoothing. Limit caps an individual track. Rebuild after moving parts.
 5. Press Check, replay the same passage, stop and press Result. Open Ear on the lead or kick to compare the estimate and the measured input/output competition. A lower number means less overlap under this model. Listen for missing body or unnatural gaps before accepting the change.
+
+## Desk / Texture map
+
+After Listen and Build, click a letter to read its project time and highlight similar passages. Set that range manually in the host before Check. Controls and Map switch views. Close an active review to see the map again. A dash marks mostly silent frames. Letters describe similarity of role balance and spectrum, not song names or exact repeats. No processing or transport changes on selection.
+
+The map covers at most 60 seconds shared by active tracks. Avoid seeks and loops. Run Listen again after arrangement or role edits. The map is temporary and disappears on project reload. Local corrections saved with Keep section remain independent.
+
+## Desk / Trial adjustment
+
+After Build, run Check on the same passage, stop and press Result. If Desk suggests a change, find the track by role and instance number. Try arms a temporary increase in Yield on the learned band. Keep Desk open, replay the exact passage in real time, stop and press Result again. This ends the preview. Dismiss cancels it. Avoid real-time recording during a trial.
+
+Desk compares overlap with and without per-track RMS compensation in the calculation. Ear shows the uncompensated reading. Keep section writes an offset only on eligible map frames inside the displayed time range. The main Yield control keeps its value. Previously corrected frames are skipped. The last incomplete analysis frame and a partial starting frame are excluded. Compare recalls the prior state. If passes differ, check timing, automation and source changes, then run a fresh Check. The feature needs a linked lead and backing or kick and bass with a learned curve.
+
+## Local yield on Channel
+
+For different verse and chorus settings, run Listen and Build once over both passages (up to 60 seconds). Check just the chorus and use Try on the same passage. Stop and press Result. If you like the trial, choose Keep section. The amber marks on Channel show accepted frames. Check another passage independently without rebuilding. The time scale uses project seconds.
+
+The offset adds percentage points to Yield, up to a total of 75%. Zero Yield disables it. Changing role or band parks the correction until the original assignment returns. Clear sections removes the local adjustments on this track. A fresh Build replaces the learned map and clears the local adjustments on rebuilt tracks. Compare on Desk can reverse the last operation. Make a backup before opening a project in an older version, which cannot load saved local adjustments. Recheck after moving audio on the timeline.
 
 ## Ear / Timbre
 

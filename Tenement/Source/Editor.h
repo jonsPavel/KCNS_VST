@@ -3,15 +3,34 @@ namespace home {
 class View final:public AudioProcessorEditor,private Timer{
     Node& p;
     using Box=Rectangle<int>;
-    static constexpr int Tabs=Count+7;
-    static constexpr int Select=Tabs+9,Delta=Select+3,Small=Delta+1,Overlap=Small+1,ColourView=Overlap+1;
-    Box hit[ColourView+1]{};
+    static constexpr int Tabs=Count+10;
+    static constexpr int Select=Tabs+10,Delta=Select+3,Small=Delta+1,Overlap=Small+1,ColourView=Overlap+1,ClearLocal=ColourView+1;
+    static constexpr int MapToggle=ClearLocal+1,HearRelay=MapToggle+1,PickRelay=HearRelay+1,ResetRelay=PickRelay+B,ZoneId=ResetRelay+1,Last=ZoneId+Structure::limit-1;
+    Box hit[Last+1]{};
+    bool mapOpen=true;
+    int focusZone=0;
     bool showTimbre=false;
-    int page=0,selected=1;
+    int page=0,selected=1,relayBand=3;
     int hover=-1,drag=-1;float start=0;uint32 entered=0;
     String msg; bool en=false;
     String tr(const char* ru,const char* eng)const{return String::fromUTF8(en?eng:ru);}
     String label(int j)const{
+        if(j>=RelDepth0&&j<=RelDepth5)return tr("Глубина, %","Depth, %");
+        if(j>=RelRange0&&j<=RelRange5)return tr("Предел, дБ","Range, dB");
+        if(j>=RelAttack0&&j<=RelAttack5)return tr("Атака, мс","Attack, ms");
+        if(j>=RelRelease0&&j<=RelRelease5)return tr("Возврат, мс","Release, ms");
+        if(j>=PickRelay&&j<ResetRelay)return choice(Band,j-PickRelay);
+        if(j==ResetRelay)return tr("Сброс","Reset");
+        if(j==Tabs+9)return tr("Реле","Relay");
+        if(j==HearRelay)return tr("Разница","Delta");
+        if(j==RelayOn)return tr("Реле","Relay");
+        if(j>=Gate0&&j<=Gate5)return choice(Band,j-Gate0);
+        if(j==Count+7)return tr("Проба","Try");
+        if(j==MapToggle)return mapOpen?tr("Ручки","Controls"):tr("Карта","Map");
+        if(j>=ZoneId)return tr("Фрагмент","Passage");
+        if(j==ClearLocal)return tr("Сброс участков","Clear sections");
+        if(j==Count+8)return tr("Только здесь","Keep section");
+        if(j==Count+9)return tr("Отмена","Dismiss");
         if(j==QuickBass)return tr("Короткие","Short notes");
         if(j==Overlap)return tr("Конкуренция","Overlap");
         if(j==ColourView)return tr("Тембр","Timbre");
@@ -45,6 +64,22 @@ class View final:public AudioProcessorEditor,private Timer{
         return StringArray::fromTokens(tr("Баланс|Окно|На пролёте|За стеной|До обрыва|Электричка","Balance|Window|Landing|Next door|Breaking point|First train"),"|","")[v];
     }
     String help(int i,bool detail)const{
+        if(i>=PickRelay&&i<ResetRelay)return tr("Выбрать полосу для редактирования. Кнопка под индикатором включает обработку.","Select a band to edit. The button below its meter toggles processing.");
+        if(i==ResetRelay)return tr("Вернуть четыре параметра выбранной полосы к исходным значениям.","Restore the four defaults for this band only.");
+        if(i>=RelDepth0&&i<=RelDepth5)return tr("Множитель выученной уступки. 100% сохраняет решение Relay. Shift для точности.","Scale learned cuts. 100% follows Relay. Hold Shift for fine edits.");
+        if(i>=RelRange0&&i<=RelRange5)return tr("Максимальное ослабление этой ветви при полной власти. Внешний ключ работает отдельно.","Cap this branch at full Authority. External key remains independent.");
+        if(i>=RelAttack0&&i<=RelAttack5)return tr("Скорость ослабления. Длинная атака сохраняет начало ноты.","Time to reach 63% of the cut. Longer attacks let the onset through.");
+        if(i>=RelRelease0&&i<=RelRelease5)return tr("Долгий возврат может приглушить следующую ноту.","Time for 63% recovery. Long releases may cover the next note.");
+        if(i==HearRelay)return tr("Удерживай для прослушивания удалённого сигнала, включая внешний ключ. Отпусти перед записью.","Hold to hear the removed signal including external key. Release before recording.");
+        if(i==RelayOn)return tr("Отключить выученные уступки. Внешний ключ работает независимо.","Bypass learned cuts. External key stays active.");
+        if(i>=Gate0&&i<=Gate5)return tr("Нажми, чтобы защитить эту полосу от выученной уступки. Вверху показана ведущая роль за 40 мс.","Click to protect this band from learned cuts. The label shows the strongest driver over 40 ms.");
+        if(i<0&&page==9)return msg.isNotEmpty()?msg:tr("Выбери частоту и тяни регулятор. Под индикаторами можно отключить полосы.","Select a frequency and drag a knob. Use the lower buttons to protect individual bands.");
+        if(i==Count+7)return tr("Проиграй тот же участок с пробной уступкой. Останови и нажми Итог. Проект пока не меняется.","Play the same passage with the trial cut. Stop and press Result. The project setting stays unchanged.");
+        if(i==MapToggle)return tr("Переключить карту и регуляторы. Звук не изменится.","Switch between map and controls. Audio stays unchanged.");
+        if(i>=ZoneId)return detail?tr("Буквы отмечают сходство ролей и спектра. Выдели интервал в DAW и запусти проверку.","Letters group similar roles and spectra. Set this range in your DAW and run Check."):tr("Выбери отрезок, чтобы увидеть время в проекте.","Select a passage to see its project times.");
+        if(i==ClearLocal)return tr("Удалить локальные поправки этой дорожки. Вернуть через Сравнить на пульте.","Clear local changes on this track. Restore with Compare on Desk.");
+        if(i==Count+8)return tr("Сохранить поправку только в проверенной области. Базовая уступка не меняется.","Keep only inside the checked range. Base Yield stays unchanged.");
+        if(i==Count+9)return tr("Завершить пробу и закрыть предложение.","End the preview and clear the suggestion.");
         if(i==QuickBass)return detail?tr("Два совпавших периода разрешают ранние гармоники до 65% от заданной силы. На слайдах и аккордах проверь артефакты.","Two matching pitch estimates allow up to 65% of the selected strength early. Check slides and chords for artifacts."):tr("Помочь коротким басовым нотам.","Bring out short bass notes.");
         if(i==ColourView)return detail?tr("Форма сравнивает доли 16 полос. 150 Гц показывает изменение доли верхней части спектра с поправкой на уровень.","Shape compares 16 band shares. HP 150 shows the level-matched change above the cutoff."):tr("Сравнить вход и выход последней проверки.","Compare input and output from the last Check.");
         if(i==Overlap)return tr("Посмотреть конкуренцию с голосом или бочкой.","Inspect competition with vocal or kick.");
@@ -92,7 +127,8 @@ class View final:public AudioProcessorEditor,private Timer{
         if(i==Limit)return detail?tr("Ограничивает общую власть на этой дорожке. Для защиты голоса поставь 0%.","Caps the applied authority on this track. Set 0% to protect the voice."):tr("Сохраняет характер этой дорожки.","Keep this track closer to the original.");
         if(i==Trim)return detail?tr("Усиление в дБ умножается на долю власти. При 50% из −4 дБ получится −2 дБ.","Gain in dB follows Authority. At 50%, −4 dB becomes −2 dB."):tr("Тише или громче в миксе.","Shift the track level.");
         if(i==Pan)return detail?tr("Меняет соотношение каналов. Для двух даблов попробуй −40 и +40, проверь моно.","Adjust channel balance. Try −40 and +40 for doubles and check mono."):tr("Перемещает звук вбок.","Move the sound sideways.");
-        if(i==Cut||i==Band)return tr("Полоса и глубина уступки по сохранённой кривой. Сначала собери микс на пульте.","Band and depth follow the learned curve. Build on the desk first.");
+        if((i==Cut||i==Band)&&p.num(RoleId)==Bass)return tr("Без отдельной бочки Build ищет низкие удары на Drums. После сборки поставь Yield на ноль для отключения.","Without a Kick track, Build looks for low hits on Drums. Set Yield to zero after Build to disable.");
+        if(i==Cut||i==Band)return tr("Yield масштабирует выученные полосы. Смена Band оставляет одну полосу. Открой Реле для контроля.","Yield scales the learned bands. Changing Band selects a single band. Open Relay to inspect cuts.");
         if(i==Count)return tr("Запусти воспроизведение на 10–60 секунд без зацикливания. Затем останови и нажми «Собрать».","Play 10–60 seconds without looping. Stop and press Build.");
         if(i==Count+1)return tr("Пересчитать баланс, панораму и конфликты. Для слышимого результата подними власть.","Recalculate gain, pan and conflicts. Raise Authority for an audible result.");
         if(i==Count+2)return tr("Раздать сцену и власть участникам этого дома без повторного анализа.","Send scene and authority to this house without reanalysis.");
@@ -101,15 +137,31 @@ class View final:public AudioProcessorEditor,private Timer{
         return label(i)+tr("  ·  Нажми для выбора.","  ·  Click to select.");
     }
     void timerCallback()override{repaint();}
-    int find(Point<int> pt){for(int i=0;i<=ColourView;++i)if(hit[i].contains(pt))return i;return -1;}
+    int find(Point<int> pt){for(int i=0;i<=Last;++i)if(hit[i].contains(pt))return i;return -1;}
     void mouseMove(const MouseEvent&e)override{int i=find(e.getPosition());if(i!=hover){hover=i;entered=Time::getMillisecondCounter();repaint();}}
-    void mouseExit(const MouseEvent&)override{hover=-1;p.monitorRemoved=false;p.smallSpeaker=false;}
+    void mouseExit(const MouseEvent&)override{hover=-1;p.hearRelay=false;p.monitorRemoved=false;p.smallSpeaker=false;}
     void mouseDown(const MouseEvent&e)override{
         if(e.mods.isCtrlDown()&&e.mods.isShiftDown()&&e.mods.isLeftButtonDown()&&Box(26,46,140,30).contains(e.getPosition())){
             p.set(Language,1-p.num(Language));hover=-1;msg.clear();repaint();return;
         }
         int i=find(e.getPosition());if(i<0)return;msg.clear();
-        if(i==Overlap||i==ColourView){showTimbre=i==ColourView;hover=-1;}
+        if(i>=PickRelay&&i<ResetRelay){relayBand=i-PickRelay;hover=-1;}
+        else if(i==ResetRelay){
+            for(int base:{RelDepth0,RelRange0,RelAttack0,RelRelease0})p.set(base+relayBand,spec[base+relayBand].initial);
+        }
+        else if(i==HearRelay){
+            if(p.capture.enabled.load()||p.audit.load()||p.num(RoleId)<=Off||p.num(RoleId)>=Desk||std::min(p.get(Power),p.get(Limit))<=0)
+                msg=tr("Заверши анализ и подними власть на дорожке.","Finish analysis and raise Authority on an active track.");
+            else p.hearRelay=true;
+        }
+        else if(i>=RelayOn&&i<=Gate5)p.set(i,1-p.num(i));
+        else if(i==MapToggle){mapOpen=!mapOpen;hover=-1;}
+        else if(i>=ZoneId){focusZone=i-ZoneId;}
+        else if(i==ClearLocal){
+            msg=p.clearLocal()?tr("Поправки сброшены. Возврат через Сравнить.","Sections cleared. Use Compare to restore."):tr("Заверши проверку.","Finish the current pass first.");
+            hover=-1;
+        }
+        else if(i==Overlap||i==ColourView){showTimbre=i==ColourView;hover=-1;}
         else if(i==Small){
             if(p.num(BasementOn)&&p.num(RoleId)>Off&&p.num(RoleId)<Desk&&std::min(p.get(Power),p.get(Limit))>0&&!p.capture.enabled.load()&&!p.audit.load())p.smallSpeaker=true;
             else msg=tr("Включи «Подвал», подними власть и заверши анализ.","Enable Basement, raise control and finish analysis.");
@@ -126,7 +178,8 @@ class View final:public AudioProcessorEditor,private Timer{
         else if(i>=Tabs){page=i-Tabs;hover=-1;}
         else if(i>=Count){
             int result=p.group(Node::Action(i-Count));
-            msg=result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
+            if(i==Count+1){mapOpen=true;focusZone=0;}
+            msg=result==-5?tr("Условия изменились. Повтори проверку.","Setup changed. Run Check again."):result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
                 label(i)+"   /   "+String(result)+tr(" дорожек"," tracks");
             hover=-1;
         }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn||i==QuickBass)p.set(i,1-p.get(i));
@@ -142,10 +195,10 @@ class View final:public AudioProcessorEditor,private Timer{
             a->convertTo0to1(start)+float(e.getDistanceFromDragStartX()-e.getDistanceFromDragStartY())/(e.mods.isShiftDown()?1200.f:180.f);
         a->setValueNotifyingHost(sat(v));repaint();
     }
-    void mouseUp(const MouseEvent&)override{p.monitorRemoved=false;p.smallSpeaker=false;if(drag>=0)p.state.getParameter(spec[drag].id)->endChangeGesture();drag=-1;}
-    void focusLost(FocusChangeType)override{p.monitorRemoved=false;p.smallSpeaker=false;}
+    void mouseUp(const MouseEvent&)override{p.hearRelay=false;p.monitorRemoved=false;p.smallSpeaker=false;if(drag>=0)p.state.getParameter(spec[drag].id)->endChangeGesture();drag=-1;}
+    void focusLost(FocusChangeType)override{p.hearRelay=false;p.monitorRemoved=false;p.smallSpeaker=false;}
 public:
-    ~View()override{p.monitorRemoved=false;p.smallSpeaker=false;}
+    ~View()override{if(p.review.phase==Review::Playing)p.group(Node::Cancel);p.hearRelay=false;p.monitorRemoved=false;p.smallSpeaker=false;}
     View(Node& proc):AudioProcessorEditor(proc),p(proc){setSize(874,600);startTimerHz(12);}
     void showPage(int n,bool timbre=false){page=n;showTimbre=timbre;}
     void paint(Graphics& g)override{
@@ -174,7 +227,8 @@ public:
         for(auto* n:registry().nodes)if(n->num(Group)==p.num(Group)&&p.num(Group)&&n->num(RoleId)>0&&n->num(RoleId)<Desk){
             ++peers;frames=std::min(frames,n->capture.count.load());peak=std::max(peak,n->post.load());}}
         bool showBus=desk||p.num(RoleId)==Watch;
-        if(!showBus)for(int j=0;j<13;++j){
+        bool showMap=!showBus&&page==0&&p.sections.any();
+        if(!showBus&&!showMap)for(int j=0;j<13;++j){
             int h=45+(j*73)%79,x=331+j*43;
             g.setColour(bg.brighter(.04f+.022f*(j%4)));g.fillRect(x,238-h,41,h);
             for(int y=0;y<h/15;++y)for(int u=0;u<3;++u){
@@ -183,6 +237,37 @@ public:
             }
         }
         for(int j=0;j<2;++j){Path rail;rail.startNewSubPath(353,120+j*13);rail.quadraticTo(584,61+j*13,845,109+j*13);kc::trace(g,en,j,rail,11,dim.withAlpha(.28f));}
+        if(showMap){
+            int lo=2147483647,hi=-1;
+            for(auto& a:p.timeline){
+                int t=int(a.load()>>32)-1;
+                if(t>=0){lo=std::min(lo,t);hi=std::max(hi,t);}
+            }
+            if(hi>=lo){
+                int role=p.num(RoleId),band=p.num(Band);
+                float w=487.f/(hi-lo+1);
+                int top=0;bool parked=false;
+                g.setColour(bg);g.fillRoundedRectangle(341,114,505,116,6);
+                for(auto& a:p.timeline){
+                    auto v=a.load();int t=int(v>>32)-1;if(t<lo||t>hi)continue;
+                    float x=350+(t-lo)*w;
+                    int depth=0;for(int j=0;j<4;j++)depth=std::max(depth,int((v>>(8*j))&255));
+                    float h=depth*(38.f/255);
+                    g.setColour(dim.withAlpha(.44f));g.fillRect(x,195-h,std::max(w,.9f),h);
+                    auto patch=p.sections.entries[t%N].load();
+                    if(!patch)continue;
+                    int amount=p.sections.extra(t,role,band);
+                    bool active=amount&&p.get(Cut)>0&&std::min(p.get(Power),p.get(Limit))>0;
+                    parked|=!active;top=std::max(top,amount);
+                    g.setColour(active?amber:dim);g.fillRect(x,198.f,std::max(w,.9f),4.f);
+                }
+                txt(tr("Локальные уступки","Local yield"),{351,120,178,23},16,light,Justification::centredLeft);
+                txt(parked?tr("Есть неактивные участки","Some sections inactive"):
+                    tr("До +","Up to +")+String(top*.1,1)+tr(" п.п."," pp"),{536,120,298,23},15,amber,Justification::centredRight);
+                txt(String(lo*.04,2)+" s",{351,204,130,22},14,dim,Justification::centredLeft);
+                txt(String((hi+1)*.04,2)+" s",{699,204,135,22},14,dim,Justification::centredRight);
+            }
+        }
         if(showBus){
             const String names[]={"M  /  LUFS","S  /  LUFS","60 s  /  LUFS","Peak  /  dBTP",tr("Моно  /  дБ","Mono  /  dB")};
             float values[]={p.bus.moment.load(),p.bus.shortTerm.load(),p.bus.integrated.load(),p.bus.tp.load(),p.bus.fold.load()};
@@ -197,7 +282,7 @@ public:
             }
         }
         txt(tr("ДОМ  ","HOUSE  ")+String(p.num(Group))+"    /    "+String(peers)+tr(" дорожек"," tracks"),{28,98,300,25},18,light,Justification::centredLeft);
-        txt(desk?tr("Общий пульт","Mix desk"):choice(RoleId,p.num(RoleId)),{26,126,297,40},30,paper,Justification::centredLeft);
+        txt(desk?tr("Общий пульт","Mix desk"):choice(RoleId,p.num(RoleId))+"   #"+String(p.number),{26,126,297,40},30,paper,Justification::centredLeft);
         auto db=[](float x){return x>.00001f?String(20*std::log10(x),1):String::fromUTF8("—");};
         txt("IN   "+db(p.meter.load())+"     OUT   "+db(p.post.load())+"   dBFS",{28,174,300,22},15,dim,Justification::centredLeft);
         txt(desk?(tr("Захват   ","Capture   ")+String(peers?frames*.04:0.,1)+" s     "+tr("Пик   ","Peak   ")+db(peak)):(p.keyConnected?tr("Ключ подключён","Key connected"):tr("Без внешнего ключа","No external key")),{28,200,300,22},15,amber,Justification::centredLeft);
@@ -218,24 +303,92 @@ public:
             txt(String(p.get(i),i==Trim||i>=LoGain?1:0),{x-42,y-12,84,24},16,paper);
             txt(label(i),{x-66,y+r+4,132,21},14,dim);
         };
-        if(!desk)for(int t=0;t<9;++t){
+        if(!desk)for(int t=0;t<10;++t){
             auto caption=label(Tabs+t).upToFirstOccurrenceOf("  /",false,false);
-            button(Tabs+t,{27+92*t,316,86,34},caption,page==t);
+            button(Tabs+t,{27+83*t,316,76,34},caption,page==t);
         }
         if(desk){
+            auto& rv=p.review;
+            bool available=p.hasForm()&&rv.phase==Review::Idle;
+            if(available&&mapOpen){
+                auto& f=p.form;
+                auto stamp=[](int tick){
+                    return String(tick/1500)+":"+String(tick/25%60).paddedLeft('0',2)+"."+String(tick%25*4).paddedLeft('0',2);
+                };
+                auto letter=[](int id){return id<0?String("-"):String::charToString(juce_wchar('A'+id));};
+                focusZone=std::clamp(focusZone,0,f.count-1);
+                auto z=f.zones[focusZone];
+                int origin=f.zones[0].first,finish=f.zones[f.count-1].end;
+                auto pos=[&](int t){return 27+820*(t-origin)/(finish-origin);};
+                txt(tr("КАРТА  /  ФАКТУРА","MAP  /  TEXTURE"),{27,367,175,28},16,light,Justification::centredLeft);
+                txt(letter(z.letter)+"     "+stamp(z.first)+"  –  "+stamp(z.end),{210,367,445,28},19,paper);
+                button(MapToggle,{718,367,129,28},label(MapToggle));
+                for(int k=0;k<f.count;++k){
+                    auto v=f.zones[k];
+                    Box cell(pos(v.first),403,pos(v.end)-pos(v.first),41);
+                    hit[ZoneId+k]=cell;
+                    bool here=k==focusZone,repeat=z.letter>=0&&z.letter==v.letter;
+                    auto ink=repeat?light:paper;
+                    g.setColour(here?light:ink.withAlpha(hover==ZoneId+k?.32f:repeat?.21f:.085f));
+                    g.fillRoundedRectangle(cell.reduced(1,0).toFloat(),4);
+                    txt(letter(v.letter),cell,19,here?bg:ink);
+                    if(repeat&&!here){g.setColour(light);g.fillRect(cell.reduced(3,0).removeFromBottom(2));}
+                }
+                txt(stamp(origin),{27,449,100,26},15,dim,Justification::centredLeft);
+                txt(tr("Одинаковые буквы — похожее звучание","Matching letters mark similar textures"),{137,449,600,26},15,dim);
+                txt(stamp(finish),{747,449,100,26},15,dim,Justification::centredRight);
+            }else{
             dial(Space,133,417,76);dial(Motion,318,420,64);dial(Seed,495,422,54);
+            if(available)button(MapToggle,{634,402,180,34},label(MapToggle));
+            else if(rv.phase==Review::Idle){
             txt(tr("Слушать  →  проиграть фрагмент","Listen  →  play a section"),{590,388,267,27},16,light);
             txt(tr("Остановить  →  Собрать","Stop  →  Build"),{590,418,267,27},16,dim);
+            }else{
+                g.setColour(Colours::black.withAlpha(.19f));g.fillRoundedRectangle(584,368,263,111,6);
+                bool done=rv.phase==Review::Better||rv.phase==Review::Declined||rv.phase==Review::Saved;
+                String heading=rv.phase==Review::Offer?tr("Пробная уступка","Trial yield"):
+                  rv.phase==Review::Playing?tr("Проба · повтори фрагмент","Trial · replay section"):
+                  rv.phase==Review::Better?tr("Конкуренция снизилась","Less overlap"):
+                  rv.phase==Review::Declined?tr("Оставить как есть","Keep original"):
+                  rv.phase==Review::Saved?tr("Применено","Applied"):
+                  rv.phase==Review::Mismatch?tr("Проходы различаются","Passes differ"):tr("Нет поправок","No suggestion");
+                txt(heading,{590,373,251,24},17,rv.phase==Review::Declined||rv.phase==Review::Mismatch?amber:light);
+                if(rv.target>=0&&rv.phase!=Review::Mismatch){
+                    txt(choice(RoleId,rv.role)+"   #"+String(rv.baseline[rv.target].id)+"   /   "+choice(Band,rv.band)+" Hz",{589,397,253,22},15,paper);
+                    txt(tr("Уступка   ","Yield   ")+String(rv.from,1)+String::fromUTF8(" → ")+String(rv.to,1)+" %",{589,422,253,22},15,dim);
+                    String m=choice(RoleId,rv.role==Bass?Kick:Lead)+"  /  RMS   "+String(rv.score,3);
+                    if(done)m+=String::fromUTF8(" → ")+String(rv.trial,3);
+                    txt(m,{588,446,255,24},16,light);
+                }else{
+                    txt(tr("Собери и проверь один участок","Build and check one passage"),{588,407,255,24},15,dim);
+                    txt(tr("без повторов и автоматизации.","without looping or automation."),{588,431,255,24},15,dim);
+                }
+            }
+            }
             button(Count+5,{27,499,156,34},label(Count+5));
             button(Count+6,{193,499,156,34},label(Count+6));
-            txt(tr("Повтори фрагмент. Результат на вкладке «Слух».","Replay the section. See Ear on each track."),{361,499,487,34},15,dim);
+            if(available&&mapOpen)txt(tr("Задай этот интервал в DAW и пройди проверку.","Set this range in your DAW and run Check."),{361,499,487,34},15,dim);
+            else if(rv.phase==Review::Idle)txt(tr("Повтори фрагмент. Результат на вкладке «Слух».","Replay the section. See Ear on each track."),{361,499,487,34},15,dim);
+            else{
+                if(rv.phase==Review::Offer||rv.phase==Review::Better){
+                    int cmd=rv.phase==Review::Offer?Count+7:Count+8;
+                    button(cmd,{359,499,156,34},label(cmd),true);
+                }else txt(rv.phase==Review::Playing?tr("Стоп → Итог","Stop → Result"):tr("См. Слух","See Ear"),{359,499,156,34},15,dim);
+                button(Count+9,{525,499,156,34},label(Count+9));
+                if(rv.target>=0&&rv.phase!=Review::Mismatch)
+                    txt(String(rv.first*.04,2)+String::fromUTF8(" – ")+String(rv.end*.04,2)+" s",{687,498,162,35},15,amber);
+                else txt(tr("При равном RMS","RMS matched"),{688,499,159,34},15,dim);
+            }
         }else if(page==0){
             dial(Limit,83,408,72);dial(Trim,224,409,68);dial(Pan,359,410,58);dial(Space,494,410,64);
             dial(Motion,632,411,54);dial(Key,770,411,60);
             button(Band,{30,494,207,34},label(Band)+"   "+choice(Band,p.num(Band))+String::fromUTF8(" ▾"));
             button(Cut,{250,494,190,34},label(Cut)+"   "+String(p.get(Cut),1)+" %");
             button(Seed,{454,494,173,34},label(Seed)+"   "+String(p.num(Seed)));
-            txt(tr("Тяни   /   Shift точно","Drag   /   Shift fine"),{639,494,204,32},14,dim);
+            if(showMap)button(ClearLocal,{641,494,203,34},label(ClearLocal));
+            else txt(tr("Тяни   /   Shift точно","Drag   /   Shift fine"),{639,494,204,32},14,dim);
+        }else if(page==9){
+            #include "RelayPanel.inc"
         }else{
             #include "Panels.inc"
         }
