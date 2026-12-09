@@ -1,0 +1,70 @@
+Long/Test
+PASS 26460000 samples, 15000 frames, 60000 quarters, absolute time wrap, legacy relocation, final frame, rearm, reverse seek and gap
+Controls/Test
+44100 Hz PASS depth, range, attack, release, key, authority
+48000 Hz PASS depth, range, attack, release, key, authority
+96000 Hz PASS depth, range, attack, release, key, authority
+Relay/Test
+PASS 6-band independence, 10 ms timing, collective input, role lock, slot wrap, mask, delta, 44.1/48/96 kHz
+Voice/Test
+PASS tagged weights, budget, manual Band, vocal gap, authority, yield, release, 44.1/48/96 kHz
+DrumKey/Test
+44100 Hz, detected 6 hits
+48000 Hz, detected 6 hits
+96000 Hz, detected 6 hits
+PASS hit alignment, release, snare, hats, clicks, sustained sub, silence, explicit priority, parallel kits, lock, upper register, timeline isolation
+Opt/Test
+band 0 depth 0 risk 0.480797 -> 0.269339
+band 3 depth 0.5 risk 0.255929 -> 0.145653
+band 0 depth 0 risk 0.514591 -> 0.355338
+band 0 depth 0.4 risk 0.26716 -> 0.184936
+band 0 depth 0 risk 0 -> 0
+PASS no dynamic cut on -40 dB key tail
+32 tracks x 15000 frames ms 899.748
+PASS isolation, timing, group competition, locked source and silence
+Temporal
+sizeof(Frame)=244 Capture=824
+44100 stereo -19.9905 mono loss -100
+inter-sample peak -1.93686 expected -1.9382
+44100 Hz=63 mode=0 depth 0.4 -> 0 index 0.473449 -> 0
+44100 Hz=63 mode=1 depth 0.4 -> 0.4 index 0.486417 -> 0.486401
+44100 Hz=63 mode=2 depth 0.4 -> 0.4 index 0.798059 -> 0.798186
+44100 Hz=1400 mode=0 depth 0.4 -> 0 index 0.46096 -> 0
+44100 Hz=1400 mode=1 depth 0.4 -> 0.5 index 0.461148 -> 0.461148
+44100 Hz=1400 mode=2 depth 0.5 -> 0.5 index 0.735935 -> 0.735935
+48000 stereo -19.9933 mono loss -100
+inter-sample peak -1.93686 expected -1.9382
+48000 Hz=63 mode=0 depth 0.4 -> 0 index 0.473447 -> 0
+48000 Hz=63 mode=1 depth 0.4 -> 0.4 index 0.486416 -> 0.4864
+48000 Hz=63 mode=2 depth 0.4 -> 0.4 index 0.798068 -> 0.798195
+48000 Hz=1400 mode=0 depth 0.4 -> 0 index 0.461067 -> 0
+48000 Hz=1400 mode=1 depth 0.4 -> 0.5 index 0.461254 -> 0.461254
+48000 Hz=1400 mode=2 depth 0.5 -> 0.5 index 0.736103 -> 0.736103
+96000 stereo -20.0106 mono loss -100
+inter-sample peak -1.93686 expected -1.9382
+96000 Hz=63 mode=0 depth 0.4 -> 0 index 0.473433 -> 0
+96000 Hz=63 mode=1 depth 0.4 -> 0.4 index 0.486419 -> 0.486403
+96000 Hz=63 mode=2 depth 0.4 -> 0.4 index 0.79813 -> 0.798256
+96000 Hz=1400 mode=0 depth 0.4 -> 0 index 0.462259 -> 0
+96000 Hz=1400 mode=1 depth 0.4 -> 0.5 index 0.462443 -> 0.462443
+96000 Hz=1400 mode=2 depth 0.5 -> 0.5 index 0.737997 -> 0.737998
+PASS timing, history, LUFS, phase, intersample peaks
+Balance/Stability
+single loud 40 ms: lead trim delta -0.0436 dB
+36 s quiet bed below phrase: lead trim delta 0.0000 dB
+one vs eight quiet doubles: lead trim delta 0.0000 dB
+one vs eight quiet doubles: kick trim delta 0.0000 dB
+PASS natural decay and high-contrast peak
+PASS permutation, transient FX, sample peak guard, quiet lead, opt out
+Core/Check
+role,trim_db,pan,low_db,mid_db,high_db,band,depth,pre,post
+1,-0.714236,0,0,0,0,0,0,0.505155,0.374329
+2,-1.36516,-0.44,-1.03858,-0.119727,-6.37666e-06,1,0.5,0.516844,0.380688
+2,-1.17453,0.44,-1.03867,-0.119679,-6.34319e-06,1,0.5,0.516842,0.380641
+3,0,-0.19,-0.658675,-0.0109595,-0,1,0.5,0.363285,0.229765
+4,0.430866,0,0,0,0,0,0,0.380287,0.236134
+5,1.25,0,-0.0169076,-0,-0,3,0.3,0.0182191,0.0158172
+6,-2.01663,0,-0,-0,-0,0,0.4,0.15287,0.0817979
+7,-0.886816,0.19,-0.191832,-0.0121485,-0,1,0.5,0.268698,0.164306
+8,-0.385717,0.19,-0.658233,-0,-0,1,0.5,0.357517,0.250708
+8,-0.787327,-0.19,-0.223572,-0,-0,1,0.5,0.26075,0.163857

@@ -8,7 +8,9 @@ Windows x64 · C++20 · JUCE 8.0.6 · исследования C++ / Rust / Pyth
 
 ![Chaos — Разлом](References/Chaos/RU1.png)
 
-## Tenement 0.12.6
+## Tenement 0.12.7
+
+[Анализ до 10 минут и перенос состояния](Tenement/QA/Long/README.md)
 
 [Relay и его параметры](Tenement/QA/Controls/README.md) · [План разработки](Tenement/Tenement-Roadmap-0126.md) · Проверено автономное ядро. Сборка Windows VST3 требует проверки.
 

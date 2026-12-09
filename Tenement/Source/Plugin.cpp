@@ -11,6 +11,7 @@
 #include "Optimizer.h"
 #include "Review.h"
 #include "Sections.h"
+#include "TimelineState.h"
 #include "Structure.h"
 using namespace juce;
 namespace home {
@@ -241,6 +242,10 @@ struct Node:AudioProcessor {
             for(auto& f:auditHP)f.set(engine.sr,150,true);
             for(auto& row:postFilters)for(auto& z:row)z=0;
         }
+        if(collecting&&have&&!running){
+            capture.finish();
+            if(checking)rendered.finish();
+        }
         auto chain=rack();
         if(have&&clock!=expected)engine.yard.reset();
         auto pc=pulseConfig();
@@ -383,15 +388,20 @@ struct Node:AudioProcessor {
         reduction.store(modules.gr);detector.store(modules.detectorDb);correlation.store(modules.correlation);
     }
     void getStateInformation(MemoryBlock& dst)override{
-        auto tree=state.copyState();MemoryOutputStream os;
-        for(auto& x:timeline)os.writeInt64(x.load());
-        tree.setProperty("curve",os.getMemoryBlock().toBase64Encoding(),nullptr);
-        bool scoped=sections.any();
-        bool layered=false;
-        MemoryOutputStream voiceData;
-        for(auto& cell:voiceLane){
-            auto v=cell.load();layered|=v!=0;voiceData.writeInt64(int64_t(v));
-        }
+        auto tree=state.copyState();
+        auto saveLane=[&](Identifier id,const auto& lane,bool required){
+            MemoryOutputStream stream;
+            for(auto& cell:lane){
+                auto v=cell.load();
+                if(v)stream.writeInt64(int64_t(v));
+            }
+            if(!stream.getDataSize()&&!required)return;
+            if(!stream.getDataSize())stream.writeInt64(0);
+            tree.setProperty(id,stream.getMemoryBlock().toBase64Encoding(),nullptr);
+        };
+        saveLane("curve",timeline,true);
+        saveLane("voiceLane",voiceLane,false);
+        saveLane("sections",sections.entries,false);
         MemoryOutputStream independent;
         bool hasRelay=false;
         for(int i=0;i<N;i++){
@@ -402,29 +412,34 @@ struct Node:AudioProcessor {
             for(int k=0;k<3;k++)independent.writeInt64(int64_t(f.word(k)));
         }
         if(hasRelay)tree.setProperty("relayData",independent.getMemoryBlock().toBase64Encoding(),nullptr);
-        tree.setProperty("version",hasRelay?10:layered?9:(scoped?8:7),nullptr);
-        if(layered)tree.setProperty("voiceLane",voiceData.getMemoryBlock().toBase64Encoding(),nullptr);
-        if(scoped){
-            MemoryOutputStream local;
-            for(const auto& v:sections.entries)local.writeInt64(int64_t(v.load()));
-            tree.setProperty("sections",local.getMemoryBlock().toBase64Encoding(),nullptr);
-        }
+        tree.setProperty("version",11,nullptr);
         tree.setProperty("riskIn",riskIn.load(),nullptr);tree.setProperty("riskOut",riskOut.load(),nullptr);
         for(int i=0;i<16;++i)tree.setProperty(Identifier("ear"+String(i)),spectrum[i].load(),nullptr);
         if(auto xml=tree.createXml())copyXmlToBinary(*xml,dst);
     }
     void setStateInformation(const void* bytes,int size)override{
         if(auto xml=getXmlFromBinary(bytes,size))if(xml->hasTagName("Tenement")){
-            auto tree=ValueTree::fromXml(*xml);MemoryBlock b;
-            if(!b.fromBase64Encoding(tree["curve"].toString())||b.getSize()!=N*8)return;
-            MemoryInputStream is(b,false);
+            auto tree=ValueTree::fromXml(*xml);
             int version=int(tree.getProperty("version",1));
-            if(version>10)return;
+            if(version<1||version>11)return;
+            using Kind=timelineState::Kind;
+            std::vector<uint64_t> curve(N),layers(N),local(N);
+            auto loadLane=[&](Identifier id,std::vector<uint64_t>& out,Kind kind){
+                MemoryBlock bytes;
+                if(!bytes.fromBase64Encoding(tree[id].toString())||!timelineState::length(bytes.getSize(),version))return false;
+                MemoryInputStream stream(bytes,false);
+                for(int i=0;i<int(bytes.getSize()/8);i++)
+                    if(!timelineState::insert(out,uint64_t(stream.readInt64()),version,i,kind))return false;
+                return true;
+            };
+            if(!loadLane("curve",curve,Kind::Curve))return;
+            if((version==9||(version==11&&tree.hasProperty("voiceLane")))&&!loadLane("voiceLane",layers,Kind::Voice))return;
+            if((version==8||(version>=9&&tree.hasProperty("sections")))&&!loadLane("sections",local,Kind::Section))return;
             std::vector<RelayFrame> saved(N);
-            if(version==10){
+            if(version==10||(version==11&&tree.hasProperty("relayData"))){
                 MemoryBlock blob;
                 if(!blob.fromBase64Encoding(tree["relayData"].toString())||
-                    !blob.getSize()||blob.getSize()>32*N||blob.getSize()%32)return;
+                    !blob.getSize()||blob.getSize()>32*(version==10?LegacyFrames:N)||blob.getSize()%32)return;
                 MemoryInputStream source(blob,false);
                 for(size_t i=0;i<blob.getSize()/32;i++){
                     RelayFrame f;f.header=uint64_t(source.readInt64());
@@ -433,26 +448,6 @@ struct Node:AudioProcessor {
                     for(int k=0;k<3;k++)f.unpack(k,uint64_t(source.readInt64()));
                     if(!f.valid(int(slot))||saved[slot].header)return;
                     saved[slot]=f;
-                }
-            }
-            std::array<uint64_t,N> layers{};
-            if(version==9){
-                MemoryBlock blob;
-                if(!blob.fromBase64Encoding(tree["voiceLane"].toString())||blob.getSize()!=N*8)return;
-                MemoryInputStream stream(blob,false);
-                for(int i=0;i<N;++i){
-                    layers[i]=uint64_t(stream.readInt64());
-                    if(!Voice::valid(layers[i],i))return;
-                }
-            }
-            std::array<uint64_t,N> local{};
-            if(version==8||(version>=9&&tree.hasProperty("sections"))){
-                MemoryBlock bytes;
-                if(!bytes.fromBase64Encoding(tree["sections"].toString())||bytes.getSize()!=N*8)return;
-                MemoryInputStream stream(bytes,false);
-                for(int i=0;i<N;i++){
-                    local[i]=uint64_t(stream.readInt64());
-                    if(!Sections::valid(local[i],i))return;
                 }
             }
             tree.removeProperty("relayData",nullptr);
@@ -466,11 +461,7 @@ struct Node:AudioProcessor {
             smallSpeaker=false;
             pulseHits=-1;
             monitorRemoved=false;
-            for(auto& x:timeline){
-                uint64_t z=uint64_t(is.readInt64());
-                if(version<3)z=((z>>8)<<32)|((z&255)*0x01010101ULL);
-                x.store(int64_t(z));
-            }
+            for(int i=0;i<N;i++)timeline[i].store(int64_t(curve[i]));
             tree.removeProperty("curve",nullptr);
             riskIn=float(tree.getProperty("riskIn",-1.f));riskOut=float(tree.getProperty("riskOut",-1.f));
             for(int i=0;i<16;++i)spectrum[i]=float(tree.getProperty(Identifier("ear"+String(i)),0.f));
@@ -591,6 +582,7 @@ struct Node:AudioProcessor {
         if(op==Build||op==Report){
             for(size_t i=0;i<peers.size();++i){
                 auto p=peers[i];auto& c=p->capture;
+                if(c.interrupted.load()&&c.request.load()==c.seen.load())return fail(-6);
                 if(p->num(RoleId)==Kick)data[i].role=Kick; // Reserve priority even without a usable capture.
                 if(!c.request.load()||c.seen.load()!=c.request.load()||c.count.load()<5||!p->timed.load())continue;
                 data[i].read(c,p->num(RoleId));data[i].amount=op==Build?buildAmount(get(Power),p->get(Limit)):0.f;active+=data[i].n>0;

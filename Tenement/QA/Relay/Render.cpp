@@ -11,7 +11,7 @@ constexpr int roles[]={Bass,Drums,Guitar,Synth,Synth,Synth,Lead};
 struct Pair {float l,r;};
 using Row=std::array<Pair,T>;
 using Audio=std::vector<Row>;
-int first=348;
+int first=0;
 std::vector<Stats> analyse(const Audio& x){
     std::vector<Stats> a(T);
     auto cap=std::make_unique<Capture>();
@@ -21,6 +21,7 @@ std::vector<Stats> analyse(const Audio& x){
             auto v=x[i][j];auto l=dsp.split(v.l,0),r=dsp.split(v.r,1);
             cap->record(i/frame,l,r,v.l,v.r,i/441%4);
         }
+        cap->finish();
         a[j].read(*cap,roles[j]);
     }
     return a;

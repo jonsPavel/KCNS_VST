@@ -118,7 +118,7 @@ inline void build(const std::vector<Stats>& data,const std::vector<Lane>& lanes,
         if(p.relay.empty())continue;
         p.voice.clear();
         auto peak=std::max_element(burden[j].begin(),burden[j].end());
-        p.fine={};p.env={};p.count=0;
+        std::fill(p.fine.begin(),p.fine.end(),0);std::fill(p.env.begin(),p.env.end(),0);p.count=0;
         if(*peak<=0){p.depth=0;p.relay.clear();continue;}
         p.band=int(peak-burden[j].begin());
         p.depth=a.role==Drums?.30f:a.role==Bass?.40f:.50f;

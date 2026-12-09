@@ -156,7 +156,7 @@ int main(){
     {
         auto xml=AudioProcessor::getXmlFromBinary(b.getData(),int(b.getSize()));
         MemoryOutputStream bytes;
-        for(int i=0;i<N;i++)bytes.writeInt64(i==77?((78LL<<8)|173):0);
+        for(int i=0;i<LegacyFrames;i++)bytes.writeInt64(i==77?((78LL<<8)|173):0);
         xml->setAttribute("curve",bytes.getMemoryBlock().toBase64Encoding());
         xml->setAttribute("version",2);
         MemoryBlock legacy;AudioProcessor::copyXmlToBinary(*xml,legacy);

@@ -129,7 +129,7 @@ class View final:public AudioProcessorEditor,private Timer{
         if(i==Pan)return detail?tr("Меняет соотношение каналов. Для двух даблов попробуй −40 и +40, проверь моно.","Adjust channel balance. Try −40 and +40 for doubles and check mono."):tr("Перемещает звук вбок.","Move the sound sideways.");
         if((i==Cut||i==Band)&&p.num(RoleId)==Bass)return tr("Без отдельной бочки Build ищет низкие удары на Drums. После сборки поставь Yield на ноль для отключения.","Without a Kick track, Build looks for low hits on Drums. Set Yield to zero after Build to disable.");
         if(i==Cut||i==Band)return tr("Yield масштабирует выученные полосы. Смена Band оставляет одну полосу. Открой Реле для контроля.","Yield scales the learned bands. Changing Band selects a single band. Open Relay to inspect cuts.");
-        if(i==Count)return tr("Запусти воспроизведение на 10–60 секунд без зацикливания. Затем останови и нажми «Собрать».","Play 10–60 seconds without looping. Stop and press Build.");
+        if(i==Count)return tr("Запусти воспроизведение без зацикливания, до 10 минут. Затем останови и нажми «Собрать».","Play up to 10 minutes without looping. Stop and press Build.");
         if(i==Count+1)return tr("Пересчитать баланс, панораму и конфликты. Для слышимого результата подними власть.","Recalculate gain, pan and conflicts. Raise Authority for an audible result.");
         if(i==Count+2)return tr("Раздать сцену и власть участникам этого дома без повторного анализа.","Send scene and authority to this house without reanalysis.");
         if(i==Count+3)return tr("Переключить подключённые дорожки между двумя последними состояниями.","Toggle linked tracks between the last two states.");
@@ -179,7 +179,7 @@ class View final:public AudioProcessorEditor,private Timer{
         else if(i>=Count){
             int result=p.group(Node::Action(i-Count));
             if(i==Count+1){mapOpen=true;focusZone=0;}
-            msg=result==-5?tr("Условия изменились. Повтори проверку.","Setup changed. Run Check again."):result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
+            msg=result==-6?tr("Позиция изменилась. Повтори захват без петли и перемотки.","Transport jumped. Repeat capture without looping or seeking."):result==-5?tr("Условия изменились. Повтори проверку.","Setup changed. Run Check again."):result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
                 label(i)+"   /   "+String(result)+tr(" дорожек"," tracks");
             hover=-1;
         }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn||i==QuickBass)p.set(i,1-p.get(i));
@@ -285,7 +285,7 @@ public:
         txt(desk?tr("Общий пульт","Mix desk"):choice(RoleId,p.num(RoleId))+"   #"+String(p.number),{26,126,297,40},30,paper,Justification::centredLeft);
         auto db=[](float x){return x>.00001f?String(20*std::log10(x),1):String::fromUTF8("—");};
         txt("IN   "+db(p.meter.load())+"     OUT   "+db(p.post.load())+"   dBFS",{28,174,300,22},15,dim,Justification::centredLeft);
-        txt(desk?(tr("Захват   ","Capture   ")+String(peers?frames*.04:0.,1)+" s     "+tr("Пик   ","Peak   ")+db(peak)):(p.keyConnected?tr("Ключ подключён","Key connected"):tr("Без внешнего ключа","No external key")),{28,200,300,22},15,amber,Justification::centredLeft);
+        txt(desk?(tr("Захват   ","Capture   ")+String(peers?frames*.04:0.,1)+(peers&&frames==N?tr(" с · лимит   "," s · full   "):" s     ")+tr("Пик   ","Peak   ")+db(peak)):(p.keyConnected?tr("Ключ подключён","Key connected"):tr("Без внешнего ключа","No external key")),{28,200,300,22},15,amber,Justification::centredLeft);
         txt(tr("Оригинал","Original"),{27,250,160,24},17,dim,Justification::centredLeft);
         txt(tr("Власть плагину","Plugin control"),{640,250,207,24},17,dim,Justification::centredRight);
         txt(String(p.get(Power),1)+" %",{330,244,214,32},25,light);

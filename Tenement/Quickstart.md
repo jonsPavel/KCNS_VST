@@ -1,4 +1,6 @@
-# KillingCNS · Tenement 0.12.6
+# KillingCNS · Tenement 0.12.7
+
+Listen and Build now cover up to ten minutes per continuous pass. Stop playback before Build. Save a project copy first. Older versions cannot load state format 11. The loudness meter retains its 60-second window.
 
 In Relay, click the frequency above a meter, then drag Depth, Range, Attack or Release. Shift gives fine adjustment. Reset restores the four defaults on the selected band. The lower On button toggles its learned cuts. External Key stays independent.
 
@@ -17,7 +19,7 @@ Windows x64 VST3 effect · Test build
 
 1. Close the host. Back up your previous bundle outside the scan path. Copy the complete Tenement.vst3 folder into C:\Program Files\Common Files\VST3 and rescan. Keep a copy of your project before upgrading. Older versions cannot load the new state format.
 2. Add one instance after the existing effects on each track you want to include. Avoid counting a bus and its children twice. Select a role on each instance. Pick the same House number from 1 to 32. All instances must share one process and one plugin binary. Use different numbers for different projects.
-3. Add one Desk before mastering. Select Balance and try 35–40% control. Press Listen, play a busy 10–60 second section without looping, stop and press Build. The host must supply transport time. Build updates level, pan, the learned reduction curve, Glass and Courtyard. Blade stays under manual control.
+3. Add one Desk before mastering. Select Balance and try 35–40% control. Press Listen, play a section or a full song (up to 10 minutes) without looping, stop and press Build. The host must supply transport time. Build updates level, pan, the learned reduction curve, Glass and Courtyard. Blade stays under manual control.
 4. Replay the same section. Use Send after changing a scene or control on the Desk. Compare toggles the two latest track states without loudness matching. Send 0% for the original signal after smoothing. Limit caps an individual track. Rebuild after moving parts.
 5. Press Check, replay the same passage, stop and press Result. Open Ear on the lead or kick to compare the estimate and the measured input/output competition. A lower number means less overlap under this model. Listen for missing body or unnatural gaps before accepting the change.
 
@@ -25,7 +27,7 @@ Windows x64 VST3 effect · Test build
 
 After Listen and Build, click a letter to read its project time and highlight similar passages. Set that range manually in the host before Check. Controls and Map switch views. Close an active review to see the map again. A dash marks mostly silent frames. Letters describe similarity of role balance and spectrum, not song names or exact repeats. No processing or transport changes on selection.
 
-The map covers at most 60 seconds shared by active tracks. Avoid seeks and loops. Run Listen again after arrangement or role edits. The map is temporary and disappears on project reload. Local corrections saved with Keep section remain independent.
+The map covers at most 10 minutes shared by active tracks. Avoid seeks and loops. Run Listen again after arrangement or role edits. The map is temporary and disappears on project reload. Local corrections saved with Keep section remain independent.
 
 ## Desk / Trial adjustment
 
@@ -35,7 +37,7 @@ Desk compares overlap with and without per-track RMS compensation in the calcula
 
 ## Local yield on Channel
 
-For different verse and chorus settings, run Listen and Build once over both passages (up to 60 seconds). Check just the chorus and use Try on the same passage. Stop and press Result. If you like the trial, choose Keep section. The amber marks on Channel show accepted frames. Check another passage independently without rebuilding. The time scale uses project seconds.
+For different verse and chorus settings, run Listen and Build once over both passages (up to 10 minutes). Check just the chorus and use Try on the same passage. Stop and press Result. If you like the trial, choose Keep section. The amber marks on Channel show accepted frames. Check another passage independently without rebuilding. The time scale uses project seconds.
 
 The offset adds percentage points to Yield, up to a total of 75%. Zero Yield disables it. Changing role or band parks the correction until the original assignment returns. Clear sections removes the local adjustments on this track. A fresh Build replaces the learned map and clears the local adjustments on rebuilt tracks. Compare on Desk can reverse the last operation. Make a backup before opening a project in an older version, which cannot load saved local adjustments. Recheck after moving audio on the timeline.
 

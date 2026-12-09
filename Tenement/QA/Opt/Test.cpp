@@ -36,7 +36,7 @@ int main(){
     assert(b[3].trim==0&&b[3].depth==0&&b[3].width==1);
     std::vector<Stats> big(32);
     for(auto& s:big){
-        s.role=Guitar;s.n=N;s.level=.2f;
+        s.role=Guitar;s.n=N;s.f.resize(N);s.level=.2f;
         for(int i=0;i<N;++i){
             auto& f=s.f[i];f.time=i;f.e.fill(.005f);f.bands.fill(.003f);f.correlation=.2f;
         }
@@ -45,7 +45,7 @@ int main(){
     auto start=std::chrono::steady_clock::now();
     auto y=optimise(big);
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-    std::cout<<"32 tracks x 1500 frames ms "<<ms<<"\n";
+    std::cout<<"32 tracks x 15000 frames ms "<<ms<<"\n";
     auto risk=y[0].riskBefore;
     big.resize(2);
     assert(risk>optimise(big)[0].riskBefore);

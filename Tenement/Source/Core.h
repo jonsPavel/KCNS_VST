@@ -6,10 +6,10 @@
 #include <vector>
 #include <cstdint>
 namespace home {
-constexpr int N=1500, B=6; // 60 s, 40 ms per frame
+constexpr int LegacyFrames=1500, N=10*LegacyFrames, B=6; // 10 minutes, 40 ms per frame
 enum Role {Off,Lead,Double,Guitar,Kick,Drums,Bass,Synth,FX,Desk,Watch};
 using Bands=std::array<float,B>;
-using Curve=std::array<int,N>;
+using Curve=std::vector<int>;
 using Auditory=std::array<float,16>;
 using Quarters=std::array<float,4>;
 struct Frame{int time=-1; Bands e{}; Auditory bands{}; float peak=0,correlation=0,balance=0; Quarters shortPower{}; float full=0,hp=0;int sampleCount=0;Quarters shortLow{};std::array<Bands,4> slices{};};
@@ -45,7 +45,7 @@ struct Ear{
 };
 struct Capture{
     Ear ear;
-    std::array<Frame,N> frames{};
+    std::vector<Frame> frames; // allocated on first arm, outside the audio callback
     std::atomic<int> count{0}, request{0};
     std::atomic<int> seen{0}; int last=-1, samples=0;
     double highEnergy=0;
@@ -62,16 +62,15 @@ struct Capture{
     }
     Quarters energy{},lowEnergy{};
     std::array<int,4> lengths{};
-    std::atomic<bool> enabled{false};
-    void arm(){request.fetch_add(1);enabled.store(true);}
+    std::atomic<bool> enabled{false},interrupted{false};
+    void arm(){if(frames.empty())frames.resize(N);request.fetch_add(1);enabled.store(true);}
     void begin(){
         int r=request.load();
-        if(r!=seen){count.store(0);last=-1;samples=0;acc={};ear.restart();seen=r;}
+        if(r!=seen){interrupted=false;count.store(0);last=-1;samples=0;acc={};ear.restart();seen=r;}
     }
-    void record(int tick, const Bands& l,const Bands& r,float left,float right,int quarter=-1,float high=0){
-        if(!seen||tick<0||count.load(std::memory_order_relaxed)>=N)return;
-        if(last!=tick){
-            if(samples){
+    // Audio thread only. Publish a pending final partial frame once.
+    void finish(){
+            if(samples&&count.load(std::memory_order_relaxed)<N){
                 int i=count.load(std::memory_order_relaxed);
                 for(float& x:acc)x/=samples;
                 auto& f=frames[i];f={last,acc};f.sampleCount=samples;
@@ -81,7 +80,19 @@ struct Capture{
                 f.full=.5f*(ear.ll+ear.rr)/samples;f.hp=float(highEnergy/samples);
                 f.balance=(ear.rr-ear.ll)/(ear.ll+ear.rr+1.e-20f);f.peak=ear.peak;f.correlation=std::clamp(ear.lr/std::sqrt(ear.ll*ear.rr+1.e-22f),-1.f,1.f);
                 for(int b=0;b<16;++b)f.bands[b]=ear.power[b]*.5f/samples;
+                samples=0;
                 count.store(i+1,std::memory_order_release);
+            }
+    }
+    void record(int tick, const Bands& l,const Bands& r,float left,float right,int quarter=-1,float high=0){
+        if(!seen||tick<0||count.load(std::memory_order_relaxed)>=N)return;
+        if(last!=tick||samples==0){
+            finish();
+            if(count.load(std::memory_order_relaxed)>=N)return;
+            int written=count.load(std::memory_order_relaxed);
+            if(written&&(tick<=last||tick-frames[0].time>=N)){
+                interrupted.store(true,std::memory_order_release);
+                return;
             }
             if(last+1!=tick)ear.restart();else ear.clear();
             acc={};slice=-1;snapshot={};slices={};energy={};lowEnergy={};lengths={};highEnergy=0;samples=0;last=tick;
@@ -96,13 +107,15 @@ struct Capture{
 };
 struct Stats{
     float amount=1;
-    std::array<Frame,N> f{};
+    std::vector<Frame> f=std::vector<Frame>(LegacyFrames);
     int role=0,n=0;
     float level=0;
     Bands energy{};
     void read(const Capture& c,int roleIn){
         role=roleIn;n=0;level=0;energy={};
         int k=c.count.load(std::memory_order_acquire);
+        if(k<0||k>N||size_t(k)>c.frames.size())return;
+        if(size_t(k)>f.size())f.resize(k);
         for(int i=0;i<k;++i){
             auto v=c.frames[i];
             if(i && v.time<=c.frames[i-1].time){n=0;level=0;energy={};}
@@ -119,8 +132,8 @@ struct Plan{
     std::array<float,3> eq{};
     float width=1,riskBefore=0,riskAfter=0;
     float trim=0,pan=0,depth=0; int band=0;
-    Curve tick{},env{};int count=0;
-    std::array<uint32_t,N> fine{};
+    Curve tick=Curve(N),env=Curve(N);int count=0;
+    std::vector<uint32_t> fine=std::vector<uint32_t>(N);
     std::vector<uint64_t> voice;
     std::vector<RelayFrame> relay;
 };
@@ -141,7 +154,7 @@ inline Plan solve(const std::vector<Stats>& data,int idx,int rank){
     p.trim=std::clamp(3.8f*(ref/refs-std::log(a.level/weight(a.role))),-4.f,1.5f);
     if(a.role==Double||a.role==Guitar||a.role==Synth||a.role==FX)
         p.pan=(rank%2?-1.f:1.f)*(a.role==Double?.47f:.23f);
-    Bands sum{};std::array<Bands,N> collision{};
+    Bands sum{};std::vector<Bands> collision(a.n);
     bool low=a.role==Bass;
     for(const auto& b:data){
         if(!b.n||&a==&b||b.role!=(low?Kick:Lead)||a.role==Lead||a.role==Kick)continue;

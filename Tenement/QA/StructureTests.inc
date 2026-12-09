@@ -26,7 +26,7 @@
     panel->setStateInformation(saved.getData(),int(saved.getSize()));CHECK(!panel->hasForm())
     CHECK(panel->group(Node::Listen)==3&&map.count==0)
     auto track=std::make_unique<Capture>();
-    track->count=N;
+    track->arm();track->count=N;
     for(int i=0;i<N;++i){
         auto& f=track->frames[i];f.time=i+35;
         f.full=i==675?1.f:.0001f+.08f*i/N;f.bands[i==675?15:3]=f.full;
