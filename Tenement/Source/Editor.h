@@ -15,6 +15,9 @@ class View final:public AudioProcessorEditor,private Timer{
     String msg; bool en=false;
     String tr(const char* ru,const char* eng)const{return String::fromUTF8(en?eng:ru);}
     String label(int j)const{
+        if(j==EnsembleOn)return tr("Ансамбль","Ensemble");
+        if(j==VocalAuto)return tr("Автовокал","Vocal Auto");
+        if(j==VocalMatch)return tr("Возврат, дБ","Makeup, dB");
         if(j>=RelDepth0&&j<=RelDepth5)return tr("Глубина, %","Depth, %");
         if(j>=RelRange0&&j<=RelRange5)return tr("Предел, дБ","Range, dB");
         if(j>=RelAttack0&&j<=RelAttack5)return tr("Атака, мс","Attack, ms");
@@ -64,6 +67,9 @@ class View final:public AudioProcessorEditor,private Timer{
         return StringArray::fromTokens(tr("Баланс|Окно|На пролёте|За стеной|До обрыва|Электричка","Balance|Window|Landing|Next door|Breaking point|First train"),"|","")[v];
     }
     String help(int i,bool detail)const{
+        if(i==EnsembleOn)return tr("При следующей сборке сравнить уровни одновременно звучащих ролей. Проверь Баланс на каналах.","Next Build balances simultaneous roles. Inspect Balance on each channel.");
+        if(i==VocalAuto)return detail?tr("На Lead и Double Build заменит настройки компрессора и деэссера. Compare вернёт прежнее состояние.","On Lead or Double, Build replaces compressor and de-esser settings. Compare restores the previous state."):tr("Включи до Listen для сравнения шести обработок и обхода.","Enable before Listen to test six vocal chains against bypass.");
+        if(i==VocalMatch)return tr("Компенсация уровня после цепочки при включённом Breath. Тяни с Shift для точной настройки.","Post-chain gain while Breath is on. Shift-drag for fine control.");
         if(i>=PickRelay&&i<ResetRelay)return tr("Выбрать полосу для редактирования. Кнопка под индикатором включает обработку.","Select a band to edit. The button below its meter toggles processing.");
         if(i==ResetRelay)return tr("Вернуть четыре параметра выбранной полосы к исходным значениям.","Restore the four defaults for this band only.");
         if(i>=RelDepth0&&i<=RelDepth5)return tr("Множитель выученной уступки. 100% сохраняет решение Relay. Shift для точности.","Scale learned cuts. 100% follows Relay. Hold Shift for fine edits.");
@@ -182,7 +188,7 @@ class View final:public AudioProcessorEditor,private Timer{
             msg=result==-6?tr("Позиция изменилась. Повтори захват без петли и перемотки.","Transport jumped. Repeat capture without looping or seeking."):result==-5?tr("Условия изменились. Повтори проверку.","Setup changed. Run Check again."):result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
                 label(i)+"   /   "+String(result)+tr(" дорожек"," tracks");
             hover=-1;
-        }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn||i==QuickBass)p.set(i,1-p.get(i));
+        }else if(i==EnsembleOn||i==VocalAuto||i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn||i==QuickBass)p.set(i,1-p.get(i));
         else if(i==RoleId||i==Group||i==Scene||i==Band){
             PopupMenu m;for(int v=0;v<=spec[i].hi;++v)m.addItem(v+1,choice(i,v),true,p.num(i)==v);
             m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(hit[i])),[safe=Component::SafePointer<View>(this),i](int n){if(safe&&n)safe->p.set(i,float(n-1));});
@@ -269,6 +275,7 @@ public:
             }
         }
         if(showBus){
+            if(desk)button(EnsembleOn,{680,89,162,31},label(EnsembleOn)+(p.num(EnsembleOn)?"  +":"  -"),p.num(EnsembleOn));
             const String names[]={"M  /  LUFS","S  /  LUFS","60 s  /  LUFS","Peak  /  dBTP",tr("Моно  /  дБ","Mono  /  dB")};
             float values[]={p.bus.moment.load(),p.bus.shortTerm.load(),p.bus.integrated.load(),p.bus.tp.load(),p.bus.fold.load()};
             for(int i=0;i<5;i++){

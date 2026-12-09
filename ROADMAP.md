@@ -54,6 +54,10 @@
 - [ ] Провести слепое сравнение с выровненной громкостью на реальных партиях.
 
 
+## Tenement 0.12.9
+
+[Состояние и восстановление](Tenement/STATUS.md) · [Ensemble](Tenement/QA/Ensemble/README.md) · [Vocal Auto](Tenement/QA/Vocal/README.md)
+
 ## Tenement 0.12.7
 
 [Анализ до 10 минут и перенос состояния](Tenement/QA/Long/README.md)

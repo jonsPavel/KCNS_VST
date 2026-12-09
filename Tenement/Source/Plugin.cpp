@@ -4,6 +4,7 @@
 #include "Modules.h"
 #include "Blade.h"
 #include "Whisper.h"
+#include "Vocal.h"
 #include "Pulse.h"
 #include "Basement.h"
 #include "Timbre.h"
@@ -21,7 +22,7 @@ enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Ba
     WhisperOn,WhisperThreshold,WhisperRange,WhisperGuard,WhisperLearn,
     PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,
     BasementOn,SubDb,Translate,CenterBass,BasementLearn,Early,RoomGuard,RoomKey,YardLearn,QuickBass,RelayOn,Gate0,Gate1,Gate2,Gate3,Gate4,Gate5,
-    RelDepth0,RelDepth1,RelDepth2,RelDepth3,RelDepth4,RelDepth5,RelRange0,RelRange1,RelRange2,RelRange3,RelRange4,RelRange5,RelAttack0,RelAttack1,RelAttack2,RelAttack3,RelAttack4,RelAttack5,RelRelease0,RelRelease1,RelRelease2,RelRelease3,RelRelease4,RelRelease5,Count};
+    RelDepth0,RelDepth1,RelDepth2,RelDepth3,RelDepth4,RelDepth5,RelRange0,RelRange1,RelRange2,RelRange3,RelRange4,RelRange5,RelAttack0,RelAttack1,RelAttack2,RelAttack3,RelAttack4,RelAttack5,RelRelease0,RelRelease1,RelRelease2,RelRelease3,RelRelease4,RelRelease5,VocalAuto,VocalMatch,EnsembleOn,Count};
 struct Spec{const char* id;const char* name;float lo,hi,step,initial;};
 static constexpr Spec spec[]={
 {"role","Role",0,10,1,0},{"group","Room",0,32,1,0},{"power","Authority",0,100,.1f,0},
@@ -76,7 +77,10 @@ static constexpr Spec spec[]={
 {"relay_release2","Relay 3 Release",1,500,1,9},
 {"relay_release3","Relay 4 Release",1,500,1,9},
 {"relay_release4","Relay 5 Release",1,500,1,9},
-{"relay_release5","Relay 6 Release",1,500,1,9}};
+{"relay_release5","Relay 6 Release",1,500,1,9},
+{"vocal_auto","Vocal trial on Listen",0,1,1,0},
+{"vocal_match","Breath makeup dB",0,1.5f,.01f,0},
+{"ensemble","Ensemble on Build",0,1,1,0}};
 static_assert(std::size(spec)==Count);
 using State=AudioProcessorValueTreeState;
 static State::ParameterLayout layout(){
@@ -94,6 +98,10 @@ struct Node:AudioProcessor {
     Modules modules;
     Blade blade;
     Whisper whisper;
+    vocal::Probe vocalProbe;
+    vocal::Match vocalGain;
+    std::atomic<int> trialPass{0},trialRole{Off},lastVocal{-1};
+    std::atomic<float> trialContrast{0},trialFocus{0};
     Pulse pulse;
     Basement basement;
     std::atomic<bool> smallSpeaker{false};
@@ -204,7 +212,7 @@ struct Node:AudioProcessor {
         &&(k.isDisabled()||k==AudioChannelSet::mono()||k==AudioChannelSet::stereo());
     }
     void clearWhisper(){
-        hearRelay=false;relayMix=0;monitorRemoved=false;whisper.reset();historyPeak=0;historyCount=0;historyEnd=0;
+        vocalGain={};hearRelay=false;relayMix=0;monitorRemoved=false;whisper.reset();historyPeak=0;historyCount=0;historyEnd=0;
         for(auto& v:reductionHistory)v=0;
     }
     void prepareToPlay(double fs,int)override{
@@ -235,6 +243,9 @@ struct Node:AudioProcessor {
         timed.store(have);
         const bool collecting=capture.enabled.load();
         if(collecting)capture.begin();
+        const int generation=capture.seen.load();
+        const bool testing=collecting&&generation>0&&trialPass.load()==generation;
+        if(testing&&vocalProbe.pass.load()!=generation)vocalProbe.begin(engine.sr,generation);
         const bool checking=audit.load();
         if(checking&&running&&checkSettings.load()!=signature())automationChanged=true;
         if(checking && rendered.seen.load()!=rendered.request.load()){
@@ -244,6 +255,7 @@ struct Node:AudioProcessor {
         }
         if(collecting&&have&&!running){
             capture.finish();
+            if(testing)vocalProbe.finish();
             if(checking)rendered.finish();
         }
         auto chain=rack();
@@ -272,6 +284,7 @@ struct Node:AudioProcessor {
         }
         s.trim=get(Trim);s.pan=.01f*get(Pan);s.band=num(Band);s.cut=get(Cut)*.01f;
         s.space=get(Space)*.01f;s.motion=get(Motion)*.01f;s.key=get(Key)*.008f;
+        vocalGain.configure(s.amount,get(VocalMatch),chain.comp);
         const float baseCut=s.cut;
         s.enabledBands=relayMask();
         for(int k=0;k<B;k++){
@@ -298,6 +311,7 @@ struct Node:AudioProcessor {
             in=std::max(in,std::max(std::abs(a),std::abs(b)));
             int sub=clock<0?-1:int(double(clock)*100./engine.sr);
             int tick=sub<0?-1:sub/4;
+            if(testing&&running)vocalProbe.push(tick,a,b);
             if(sub!=old){
                 old=sub;curve=0;s.voice={};s.splitYield=false;row={};
                 s.cut=baseCut;
@@ -339,6 +353,7 @@ struct Node:AudioProcessor {
             blade.process(a,b,kl,kr,nk>0,s.amount,bs);
             if(bc.on||!basement.idle)basement.process(a,b,s.amount,bc,audition);
             if(ws.on||!whisper.idle)whisper.process(a,b,s.amount,ws,preview);
+            vocalGain.process(a,b,engine.pole);
             if(ws.on||historyCount){
                 historyPeak=std::max(historyPeak,whisper.cut);
                 if(++historyCount>=historyHop){
@@ -452,7 +467,7 @@ struct Node:AudioProcessor {
             }
             tree.removeProperty("relayData",nullptr);
             for(int i=0;i<N;i++)relayLane[i].store(saved[i]);
-            hearRelay=false;
+            hearRelay=false;lastVocal=-1;trialPass=0;
             tree.removeProperty("voiceLane",nullptr);
             for(int i=0;i<N;i++)voiceLane[i]=layers[i];
             tree.removeProperty("sections",nullptr);
@@ -488,7 +503,24 @@ struct Node:AudioProcessor {
             if(hits){set(PulseAttack,cfg.attack);set(PulseBody,cfg.body);set(PulseTail,cfg.tail);}
             pulseHits=hits;
         }
-        if(num(WhisperOn)&&num(WhisperLearn)&&stats.amount>0)
+        const bool autoVoice=num(VocalAuto)&&vocal::eligible(stats.role)&&stats.amount>0;
+        lastVocal=-1;
+        if(autoVoice){
+            int generation=capture.seen.load();
+            if(trialPass.load()==generation&&trialRole.load()==stats.role){
+                auto decision=vocalProbe.result(generation);
+                int id=decision.id;
+                if(id>=0){
+                    auto c=vocal::breath(id);auto w=vocal::whisper(id);
+                    if(c.comp){set(Thresh,c.threshold);set(Ratio,c.ratio);}
+                    if(w.on){set(WhisperThreshold,w.threshold);set(WhisperRange,w.range);set(WhisperGuard,w.guard*100);}
+                    set(CompOn,c.comp?1.f:0.f);set(WhisperOn,w.on?1.f:0.f);
+                    set(VocalMatch,decision.makeup);
+                    trialContrast=decision.contrast[id];trialFocus=decision.focus[id];
+                    lastVocal=id;
+                }
+            }
+        }else if(num(WhisperOn)&&num(WhisperLearn)&&stats.amount>0)
             set(WhisperThreshold,Whisper::learn(stats,get(WhisperThreshold)));
         if(num(YardLearn)&&stats.amount>0){
             int role=stats.role;
@@ -573,6 +605,16 @@ struct Node:AudioProcessor {
                 p->auditDesk=op==Check?number:0;
                 p->heardTrial=false;p->automationChanged=false;p->checkSettings=p->signature();
                 if(op==Check)p->rendered.arm();
+                p->trialPass=0;
+                if(op==Listen){
+                    p->lastVocal=-1;
+                    int role=p->num(RoleId);
+                    if(p->num(VocalAuto)&&vocal::eligible(role)&&p->get(Limit)>0){
+                        p->vocalProbe.reserve();
+                        p->trialRole=role;
+                        p->trialPass=p->capture.request.load()+1;
+                    }
+                }
                 p->capture.arm();p->audit.store(op==Check);
             }
             return int(peers.size());
@@ -613,7 +655,7 @@ struct Node:AudioProcessor {
             return active;
         }
         if(op==Variant)set(Seed,float((num(Seed)*73+41)%10000));
-        auto plans=op==Build?optimise(data):std::vector<Plan>{};
+        auto plans=op==Build?optimise(data,num(EnsembleOn)!=0):std::vector<Plan>{};
         if(op==Build){
             std::vector<Structure::Input> inputs;
             for(size_t i=0;i<data.size();++i)if(data[i].n)

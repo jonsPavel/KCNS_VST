@@ -1,4 +1,10 @@
-# KillingCNS · Дом / Tenement 0.12.7
+# KillingCNS · Дом / Tenement 0.12.9
+
+[Точка продолжения и сборка](STATUS.md)
+
+[0.12.9 · Ансамбль](QA/Ensemble/README.md). На Desk включи Ensemble до Build для расчёта Balance по совпадающим фразам.
+
+[0.12.8 · Vocal Auto](QA/Vocal/README.md). На Lead и Double включи Vocal Auto в Breath перед Listen. Build выбирает компрессию, деэссинг, их сочетание или обход.
 
 [0.12.7 · Длинный проход](QA/Long/README.md). Listen и Build охватывают до десяти минут. Сохрани копию проекта до обновления. Формат состояния 11.
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Tenement VERSION 0.12.7 LANGUAGES C CXX)
+project(Tenement VERSION 0.12.9 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(JUCE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../DspLab/Lab2/deps/juce/JUCE-8.0.6" CACHE PATH "JUCE root")
 add_subdirectory("${JUCE_PATH}" juce)

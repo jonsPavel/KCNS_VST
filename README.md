@@ -8,6 +8,10 @@ Windows x64 · C++20 · JUCE 8.0.6 · исследования C++ / Rust / Pyth
 
 ![Chaos — Разлом](References/Chaos/RU1.png)
 
+## Tenement 0.12.9
+
+[Состояние и восстановление](Tenement/STATUS.md) · [Ensemble](Tenement/QA/Ensemble/README.md) · [Vocal Auto](Tenement/QA/Vocal/README.md)
+
 ## Tenement 0.12.7
 
 [Анализ до 10 минут и перенос состояния](Tenement/QA/Long/README.md)

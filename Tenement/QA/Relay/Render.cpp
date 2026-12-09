@@ -1,6 +1,8 @@
 #include "Optimizer.h"
 #include "Modules.h"
+#include "Vocal.h"
 #include <fstream>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <iomanip>
@@ -32,7 +34,8 @@ int main(int argc,char** argv){
     assert(sz>0&&sz%sizeof(Row)==0);Audio x(sz/sizeof(Row));f.seekg(0);f.read((char*)x.data(),sz);assert(f);
     float q=std::stof(argv[3]);assert(q>=0&&q<=1);
     auto data=analyse(x);for(auto& a:data)a.amount=q;
-    auto plans=optimise(data);
+    auto mode=std::getenv("TENEMENT_ENSEMBLE");
+    auto plans=optimise(data,mode&&std::string(mode)=="1");
     std::ofstream trace(std::string(argv[2])+".trace");
     std::ofstream hits(std::string(argv[2])+".hits");
     for(auto h:drumkey::detect(data[1]))hits<<h.slot*.01<<" "<<h.confidence<<"\n";
@@ -69,6 +72,19 @@ int main(int argc,char** argv){
         if(argc>5&&(argc-5)%6)return 2;
         for(int arg=5;arg+5<argc;arg+=6)if(std::stoi(argv[arg])==j+1)
             s.controls.at(std::stoi(argv[arg+1])-1).set(fs,std::stof(argv[arg+2]),std::stof(argv[arg+3]),std::stof(argv[arg+4]),std::stof(argv[arg+5]));
+        Whisper de;de.prepare(fs);WhisperConfig ws;vocal::Match match;
+        if(vocal::eligible(s.role)&&q>0&&std::getenv("TENEMENT_VOCAL")&&std::string(std::getenv("TENEMENT_VOCAL"))=="1"){
+            vocal::Probe probe;probe.reserve();probe.begin(fs,1);
+            for(size_t i=0;i<x.size();i++)probe.push(int(i/frame),x[i][j].l,x[i][j].r);
+            probe.finish();auto d=probe.result(1);
+            std::cerr<<"Vocal choice "<<d.id<<" makeup "<<d.makeup<<" dB\n";
+            if(d.id>=0){
+                auto c=vocal::breath(d.id);
+                rack.comp=c.comp;rack.threshold=c.threshold;rack.ratio=c.ratio;
+                ws=vocal::whisper(d.id);
+                match.configure(q,d.makeup,c.comp);
+            }
+        }
         for(size_t i=0;i<x.size();i++){
             auto& v=x[i][j];float g=((curve[i/frame]>>(8*((i/441)%4)))&255)/255.f;
             if(i%frame==0){
@@ -80,6 +96,8 @@ int main(int argc,char** argv){
             }
             if(i%441==0)s.select(row,int(i/frame),int((i/441)%4));
             dsp.process(v.l,v.r,0,s,g,gain,*cap,-1);modules.process(v.l,v.r,q,rack);
+            if(ws.on)de.process(v.l,v.r,q,ws,false);
+            match.process(v.l,v.r,dsp.pole);
             if(i%441==440){
                 trace<<j<<' '<<i/441;
                 for(int k=0;k<B;k++)trace<<' '<<dsp.cut[k]<<' '<<(row.header?row.driver(k):(j==0&&g>0?Drums:Off));

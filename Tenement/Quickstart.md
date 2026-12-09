@@ -1,4 +1,8 @@
-# KillingCNS · Tenement 0.12.7
+# KillingCNS · Tenement 0.12.9
+
+Enable Ensemble on Desk before Build to fit static Balance from overlapping roles. Off by default. Rebuild after changing the switch. Use Compare for the previous snapshot.
+
+On Lead or Double, enable Vocal Auto on the Breath page before Listen. Stop and Build on Desk. This can override both Breath and Whisper, including switching both off. Compare restores the previous snapshot. Turning Vocal Auto off keeps the settings. Drag the dB control for makeup gain.
 
 Listen and Build now cover up to ten minutes per continuous pass. Stop playback before Build. Save a project copy first. Older versions cannot load state format 11. The loudness meter retains its 60-second window.
 

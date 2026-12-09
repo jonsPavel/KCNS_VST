@@ -16,7 +16,11 @@ if(page!=3&&page!=8&&!(page==4&&showTimbre)){
 if(page<=3){
     int on=page==1?EqOn:page==2?CompOn:FieldOn;
     button(on,{481,370,109,28},p.num(on)?tr("Включён","Enabled"):tr("Обход","Bypass"),p.num(on));
-    if(page!=3)txt(amt==0?tr("Оригинал · 0%","Original · 0%"):tr("Власть  ","Control  ")+String(amt*100,1)+" %",
+    if(page==2){
+        button(VocalAuto,{597,370,115,28},label(VocalAuto),p.num(VocalAuto));
+        button(VocalMatch,{719,370,128,28},String("+")+String(p.get(VocalMatch),2)+" dB");
+    }
+    if(page==1)txt(amt==0?tr("Оригинал · 0%","Original · 0%"):tr("Власть  ","Control  ")+String(amt*100,1)+" %",
         {607,369,238,28},15,dim,Justification::centredRight);
 }
 if(page==1 || page==2){
@@ -47,7 +51,16 @@ if(page==1 || page==2){
         txt(tr("Вход, дБ","Input dB"),{180,510,112,22},14,dim);
         dial(Thresh,550,457,73);dial(Ratio,689,458,58);
         txt("GR",{759,421,84,21},14,dim);txt(String(p.reduction.load(),1)+" dB",{755,448,92,28},18,amber);
-        txt(tr("Атака 6 мс    /    Возврат 110 мс","Attack 6 ms    /    Release 110 ms"),{472,514,375,22},14,dim);
+        int id=p.lastVocal.load();
+        String status=tr("Атака 6 мс    /    Возврат 110 мс","Attack 6 ms    /    Release 110 ms");
+        if(p.num(VocalAuto)){
+            if(!vocal::eligible(p.num(RoleId)))status=tr("Выбери Лид или Дабл","Choose Lead or Double");
+            else if(id<0)status=tr("Слушать и Собрать · нужно больше голоса","Listen + Build · need active vocal");
+            else if(!id)status=tr("Сборка · оставлен обход","Build · bypass retained");
+            else status=String("Build  ")+(vocal::breath(id).comp?"Breath ":"")+(vocal::whisper(id).on?"Whisper ":"")+
+                 " / Dyn "+String(p.trialContrast.load(),1)+" / HF "+String(p.trialFocus.load(),1)+" dB";
+        }
+        txt(status,{472,514,375,22},14,dim);
     }
 }else if(page==3){
     float cx=241,cy=449;

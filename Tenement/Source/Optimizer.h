@@ -1,6 +1,7 @@
 #pragma once
 #include "Core.h"
 #include "RoleBalance.h"
+#include "Ensemble.h"
 #include "DrumKey.h"
 
 // Called by Build, never by processBlock. All stored energies are linear powers.
@@ -165,7 +166,7 @@ inline float evaluate(const Stats& a,const Lane& lane,const std::vector<Window>&
 #include "RelayBuild.h"
 } // namespace collective
 
-inline std::vector<Plan> optimise(const std::vector<Stats>& data){
+inline std::vector<Plan> optimise(const std::vector<Stats>& data,bool useEnsemble=false){
     using namespace collective;
     std::vector<Plan> plans(data.size());
     std::vector<Lane> lanes(data.size());
@@ -229,6 +230,7 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data){
     }
     for(size_t j=0;j<data.size();++j)if(valid(data[j]))
         plans[j].riskBefore=evaluate(data[j],lanes[j],mix,&plans[j]);
+    if(useEnsemble)ensemble::fit(data,levels,times,plans);
     drumkey::apply(data,plans);
     relay::build(data,lanes,levels,times.size(),plans);
     // Estimate the combined result after all simultaneous controls. This
@@ -237,7 +239,7 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data){
     for(size_t j=0;j<data.size();++j){
         const auto& a=data[j];if(!valid(a))continue;
         auto& p=plans[j];float q=sat(a.amount);
-        if(a.role!=Lead&&a.role!=Kick&&p.riskBefore>.09f)p.trim=std::min(p.trim,0.f);
+        if(!useEnsemble&&a.role!=Lead&&a.role!=Kick&&p.riskBefore>.09f)p.trim=std::min(p.trim,0.f);
         Spectrum gain{};
         for(int k=0;k<16;++k){
             auto shape=response(centre[k]);float db=p.trim;
