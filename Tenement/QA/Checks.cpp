@@ -39,6 +39,9 @@ int main(){
         auto tmp=make(Off,0);tmp->setStateInformation(prefs.getData(),int(prefs.getSize()));
         CHECK(tmp->num(Language)==0)
         click(83,59,both);CHECK(bed->num(Language)==1)
+        click(344,330,0);click(631,382,0);click(768,382,0);
+        CHECK(bed->num(YardLearn)&&bed->num(RoomKey))
+        click(631,382,0);click(768,382,0);
         click(524,330,0);click(510,386,0);CHECK(bed->num(BladeOn)==1)
         click(710,386,0);CHECK(bed->num(BladeKey)==1)
         click(710,386,0);click(510,386,0);CHECK(!bed->num(BladeKey)&&!bed->num(BladeOn))
@@ -61,6 +64,7 @@ int main(){
         bed->set(Power,0);bed->set(WhisperOn,0);bed->set(WhisperLearn,0);
         std::cout<<"PASS display gesture, state recall and DEQ controls"<<std::endl;
     }
+    bed->set(YardLearn,1);
     desk->set(Power,85);desk->set(Scene,3);
     CHECK(desk->group(Node::Listen)==4)
     AudioBuffer<float> buf(2,128);
@@ -76,6 +80,8 @@ int main(){
         }
     }
     CHECK(desk->group(Node::Build)==4)
+    CHECK(bed->get(Early)>0&&bed->get(RoomGuard)>0)
+    std::cout<<"Courtyard learned "<<bed->get(Early)<<" guard "<<bed->get(RoomGuard)<<std::endl;
     CHECK(bed->get(Cut)>10 && bass->get(Cut)>10 && other->get(Power)==0)
     CHECK(lead->get(Cut)==0 && kick->get(Cut)==0)
     CHECK(bed->num(Band)==3 && bass->num(Band)==0)
@@ -111,7 +117,7 @@ int main(){
     }
     shot(*lead,"ear.png",4);
     shot(*bed,"glass.png",1);
-    shot(*bed,"yard.png",3);
+    shot(*bed,"yard.png",3);shot(*bed,"courtyard.png",3);
     bed->set(CompOn,1);bed->set(Thresh,-24);bed->set(Ratio,3);
     for(int i=0;i<100;++i){fill(1400,.5);bed->processBlock(buf,midi);}
     CHECK(bed->reduction.load()>1)
@@ -162,6 +168,56 @@ int main(){
     for(int k=0;k<80;k++){fill(1400,.25f);bed->processBlock(buf,midi);}
     AudioBuffer<float> dry(buf);fill(1400,.25f);for(int i=0;i<128;++i)CHECK(dry.getSample(0,i)==buf.getSample(0,i))
     desk.reset();std::cout<<"PASS recall, null, isolation, collision, A/B, desk removal"<<std::endl;
+    {
+        auto node=make(Guitar,0);CHECK(node->getBus(true,1)->enable(true))
+        node->set(Power,100);node->set(FieldOn,1);node->set(RoomKey,1);
+        auto render=[&](float early,float guard,int channel,int scene){
+            node->reset();node->set(Early,early);node->set(RoomGuard,guard);
+            node->set(Scene,float(scene));node->set(Motion,0);node->set(Space,100);
+            AudioBuffer<float> x(4,128);std::vector<float> y;
+            for(int k=0;k<300;k++){
+                x.clear();clk.t=k*128;
+                for(int i=0;i<128;i++){
+                    float a=.12f*std::sin((clk.t+i)*.123f);
+                    x.setSample(0,i,a);x.setSample(1,i,a);
+                    if(channel>=0)x.setSample(channel,i,.5f);
+                }
+                node->processBlock(x,midi);
+                if(k>170)for(int i=0;i<128;i++)y.push_back(x.getSample(0,i));
+            }
+            return y;
+        };
+        auto dry=render(0,0,-1,0);
+        CHECK(render(0,12,2,0)==dry)
+        for(int scene:{0,3}){
+            auto wet=render(75,0,-1,scene),guarded=render(75,12,2,scene);
+            CHECK(render(75,12,3,scene)==guarded&&render(75,12,-1,scene)==wet)
+            double a=0,b=0;
+            for(size_t j=0;j<dry.size();j++){
+                a+=std::pow(wet[j]-dry[j],2);b+=std::pow(guarded[j]-dry[j],2);
+            }
+            double change=10*std::log10(b/a);
+            std::cout<<"Room return scene "<<scene<<" dB "<<change<<std::endl;
+            CHECK(a>.01&&std::abs(change+12)<.02)
+        }
+    }
+    {
+        auto desk2=make(Desk,25),a=make(Guitar,25),b=make(Synth,25),c=make(Double,25);
+        desk2->set(Power,100);CHECK(desk2->group(Node::Listen)==3)
+        for(auto n:{a.get(),b.get(),c.get()}){
+            n->set(YardLearn,1);
+            for(int k=0;k<400;k++){
+                clk.t=k*128;fill(880,n==a.get()?.13f:.1f);
+                if(n==a.get())buf.applyGain(0,0,128,.2f);
+                n->processBlock(buf,midi);
+            }
+        }
+        CHECK(desk2->group(Node::Build)==3)
+        std::cout<<"Pan right-heavy, centre, centre "<<a->get(Pan)<<" "<<b->get(Pan)<<" "<<c->get(Pan)<<std::endl;
+        CHECK(a->get(Pan)==0&&b->get(Pan)<0&&c->get(Pan)<0)
+        CHECK(desk2->group(Node::Undo)==3&&b->get(Early)==0)
+        CHECK(desk2->group(Node::Undo)==3&&b->get(Early)>0)
+    }
     auto side=make(Bass,0);CHECK(side->getBus(true,1)->enable(true))
     side->set(Power,100);side->set(Key,100);
     auto keyEnergy=[&](int source,bool bladeTest=false){
@@ -196,6 +252,34 @@ int main(){
         std::vector<float> voice;float v;
         while(in.read((char*)&v,4))voice.push_back(v);
         CHECK(voice.size()>120000)
+        {
+            auto room=make(Guitar,0);CHECK(room->getBus(true,1)->enable(true))
+            room->set(FieldOn,1);room->set(Power,100);room->set(RoomKey,1);
+            room->set(Motion,0);room->set(Space,75);
+            std::ofstream output("courtyard.f32",std::ios::binary);
+            AudioBuffer<float> io(4,128);
+            for(int pass=0;pass<3;pass++){
+                room->reset();room->set(Scene,pass?3:0);room->set(Early,pass?55:0);
+                room->set(RoomGuard,pass==2?10:0);
+                for(int k=0;k<480000;k+=128){
+                    clk.t=k;io.clear();
+                    for(int j=0;j<128;j++){
+                        int t=k+j,n=t/24000;
+                        constexpr int notes[]={52,59,64,67,48,55,59,64,45,52,59,60,47,54,59,62};
+                        double dt=(t%24000)/48000.;
+                        double ph=6.28318530718*440*std::pow(2.,(notes[n%16]-69)/12.)*dt;
+                        float pluck=n<16?float(.19*(1-std::exp(-290*dt))*std::exp(-6*dt)*
+                            std::min(1.,(.5-dt)*100)*(std::sin(ph)+.40*std::sin(2.003*ph)+.25*std::sin(3*ph))):0;
+                        io.setSample(0,j,pluck);io.setSample(1,j,pluck);
+                        io.setSample(2,j,t<int(voice.size())?voice[t]:0);
+                    }
+                    room->processBlock(io,midi);
+                    for(int j=0;j<128;j++)for(int ch=0;ch<2;ch++)
+                        output.write((const char*)(io.getReadPointer(ch)+j),sizeof(float));
+                }
+            }
+            CHECK(output.good())
+        }
         for(int pass=0;pass<2;++pass){
             for(int k=0;k+128<=int(voice.size());k+=128){
                 clk.t=k;for(int i=0;i<128;i++)for(int c=0;c<2;c++)buf.setSample(c,i,voice[k+i]);
@@ -268,7 +352,7 @@ int main(){
     for(int j=0;j<32;++j){auto n=make(Guitar);n->set(Power,100);n->set(Scene,3);nodes.push_back(std::move(n));}
     for(int mode:{0,1,2})for(int size:{64,128,512}){
         for(auto& n:nodes){
-            n->set(EqOn,1);n->set(CompOn,1);n->set(FieldOn,1);n->set(BladeOn,1);n->set(WhisperOn,1);n->set(PulseOn,1);n->set(PulseBody,-.5f);n->set(MidGain,-1.5f);n->set(Spread,135);
+            n->set(EqOn,1);n->set(CompOn,1);n->set(FieldOn,1);n->set(BladeOn,1);n->set(WhisperOn,1);n->set(PulseOn,1);n->set(PulseBody,-.5f);n->set(MidGain,-1.5f);n->set(Spread,135);n->set(Early,40);n->set(RoomGuard,9);
             n->set(BasementOn,1);n->set(Translate,50);
             n->audit=mode==2;
             if(mode)n->capture.arm();

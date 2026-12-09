@@ -15,7 +15,7 @@ enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Ba
     BladeOn,BladeKey,BladeLow,BladeMid,BladeHigh,DepthLow,DepthMid,DepthHigh,
     WhisperOn,WhisperThreshold,WhisperRange,WhisperGuard,WhisperLearn,
     PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,
-    BasementOn,SubDb,Translate,CenterBass,BasementLearn,Count};
+    BasementOn,SubDb,Translate,CenterBass,BasementLearn,Early,RoomGuard,RoomKey,YardLearn,Count};
 struct Spec{const char* id;const char* name;float lo,hi,step,initial;};
 static constexpr Spec spec[]={
 {"role","Role",0,10,1,0},{"group","Room",0,32,1,0},{"power","Authority",0,100,.1f,0},
@@ -39,7 +39,9 @@ static constexpr Spec spec[]={
 {"pulse_learn","Pulse learn on build",0,1,1,0},
 {"basement","Basement enabled",0,1,1,0},{"sub_db","Basement sub dB",-6,3,.1f,0},
 {"translate","Basement harmonics",0,100,.1f,0},{"center_bass","Basement centre",0,100,.1f,0},
-{"basement_learn","Basement learn on build",0,1,1,0}};
+{"basement_learn","Basement learn on build",0,1,1,0},
+{"early","Courtyard reflections",0,100,.1f,0},{"room_guard","Courtyard guard dB",0,12,.1f,0},
+{"room_key","Courtyard external key",0,1,1,0},{"yard_learn","Courtyard learn on build",0,1,1,0}};
 static_assert(std::size(spec)==Count);
 using State=AudioProcessorValueTreeState;
 static State::ParameterLayout layout(){
@@ -81,6 +83,7 @@ struct Node:AudioProcessor {
     std::array<std::atomic<float>,3> attenuation{};
     BusMeter bus;
     bool wasMetering=false;
+    std::atomic<float> roomDrop{0};
     std::atomic<float> reduction{0},detector{-120},correlation{0},rate{48000};
     std::array<std::atomic<float>,16> spectrum{};
     std::atomic<float> riskIn{-1},riskOut{-1};
@@ -160,6 +163,7 @@ struct Node:AudioProcessor {
             for(auto& row:postFilters)for(auto& z:row)z=0;
         }
         auto chain=rack();
+        if(have&&clock!=expected)engine.yard.reset();
         auto pc=pulseConfig();
         if(have&&clock!=expected&&!basement.idle)basement.clear();
         bool allowSpeaker=!isNonRealtime()&&!checking&&!collecting;
@@ -178,6 +182,10 @@ struct Node:AudioProcessor {
         BasementConfig bc{bool(num(BasementOn))&&s.role>Off&&s.role<Desk,
             std::pow(10.f,.05f*s.amount*get(SubDb))-1,.01f*get(Translate),.01f*get(CenterBass)};
         bool audition=allowSpeaker&&smallSpeaker.load()&&bc.on&&s.amount>0;
+        if(chain.field){
+            s.early=.01f*get(Early);s.guard=1-std::pow(10.f,-.05f*get(RoomGuard));
+            s.roomKey=bool(num(RoomKey));
+        }
         s.trim=get(Trim);s.pan=.01f*get(Pan);s.band=num(Band);s.cut=get(Cut)*.01f;
         s.space=get(Space)*.01f;s.motion=get(Motion)*.01f;s.key=get(Key)*.008f;
         float gain=std::pow(10.f,s.trim*s.amount*.05f);
@@ -253,6 +261,7 @@ struct Node:AudioProcessor {
             for(int j=0;j<11;j++)bassReadout[j].store(values[j],std::memory_order_relaxed);
         }
         for(int k=0;k<3;k++)attenuation[k].store(blade.bands[k].cut,std::memory_order_relaxed);
+        roomDrop.store(engine.yard.duck);
         reduction.store(modules.gr);detector.store(modules.detectorDb);correlation.store(modules.correlation);
     }
     void getStateInformation(MemoryBlock& dst)override{
@@ -307,6 +316,14 @@ struct Node:AudioProcessor {
         }
         if(num(WhisperOn)&&num(WhisperLearn)&&stats.amount>0)
             set(WhisperThreshold,Whisper::learn(stats,get(WhisperThreshold)));
+        if(num(YardLearn)&&stats.amount>0){
+            int role=stats.role;
+            float depth=role==Lead?12.f:role==Drums?9.f:role==Double?36.f:role==Guitar?27.f:
+                        role==Synth?32.f:role==FX?43.f:0.f;
+            float risk=sat(p.riskBefore*2.f);
+            set(Early,depth*(1-.4f*risk));
+            set(RoomGuard,depth>0&&role!=Lead?9.f*risk:0.f);
+        }
         riskIn=p.riskBefore;riskOut=p.riskAfter;
         Auditory energy{};
         for(int k=0;k<stats.n;++k)for(int i=0;i<16;++i)energy[i]+=stats.f[k].bands[i];
@@ -365,6 +382,33 @@ struct Node:AudioProcessor {
         }
         if(op==Variant)set(Seed,float((num(Seed)*73+41)%10000));
         auto plans=op==Build?optimise(data):std::vector<Plan>{};
+        if(op==Build){
+            // Preserve existing off-centre sources and place centred layers on
+            // the lighter side. Keep the original optimiser for opt-out tracks.
+            float bias=0;
+            std::vector<size_t> movable;
+            for(size_t i=0;i<data.size();++i){
+                auto& a=data[i];if(!a.n)continue;
+                float sum=0,weight=0;
+                for(int j=0;j<a.n;j++){
+                    float e=0;for(float b:a.f[j].e)e+=b;
+                    sum+=e*a.f[j].balance;weight+=e;
+                }
+                float base=sum/std::max(weight,1.e-15f);
+                auto& p=plans[i];
+                if(peers[i]->num(YardLearn)&&a.amount>0){
+                    if(std::abs(base)>.14f)p.pan=0;
+                    else if(p.pan!=0)movable.push_back(i);
+                    bias+=a.level*base;
+                }else bias+=a.level*(base+p.pan*a.amount);
+            }
+            std::stable_sort(movable.begin(),movable.end(),[&](size_t i,size_t j){return data[i].level>data[j].level;});
+            for(auto i:movable){
+                auto& p=plans[i];
+                p.pan=std::abs(p.pan)*(bias>0?-1.f:1.f);
+                bias+=data[i].level*p.pan*data[i].amount;
+            }
+        }
         int changed=0;
         for(size_t i=0;i<peers.size();++i){
             auto p=peers[i];

@@ -11,6 +11,10 @@ class View final:public AudioProcessorEditor,private Timer{
     String msg; bool en=false;
     String tr(const char* ru,const char* eng)const{return String::fromUTF8(en?eng:ru);}
     String label(int j)const{
+        if(j==Early)return tr("Отражения, %","Early, %");
+        if(j==RoomGuard)return tr("Защита, дБ","Guard, dB");
+        if(j==RoomKey)return tr("Источник","Source");
+        if(j==YardLearn)return tr("Обучение","Learn");
         if(j==Small)return tr("Держи · 150 Гц","Hold · 150 Hz");
         if(j==Tabs+8)return tr("Подвал","Basement");
         if(j>=BasementOn&&j<Count)return StringArray::fromTokens(tr("Подвал|Саб, дБ|Гармоники, %|Центр, %|Обучение","Basement|Sub, dB|Harmonics, %|Centre, %|Learn"),"|","")[j-BasementOn];
@@ -37,6 +41,10 @@ class View final:public AudioProcessorEditor,private Timer{
         return StringArray::fromTokens(tr("Баланс|Окно|На пролёте|За стеной|До обрыва|Электричка","Balance|Window|Landing|Next door|Breaking point|First train"),"|","")[v];
     }
     String help(int i,bool detail)const{
+        if(i==Early)return detail?tr("Шесть отражений от 8 до 42 мс. Для гитары начни с 25%. На басе и бочке отключены.","Six reflections from 8 to 42 ms. Try 25% on guitar. Disabled for bass and kick."):tr("Добавить глубину ранними отражениями.","Add depth with early reflections.");
+        if(i==RoomGuard)return detail?tr("Ослабляет отражения и хвост Space при конфликте. Атака 4 мс, возврат 145 мс. Прямой сигнал сохраняется.","Ducks early reflections and Space tails during overlap. 4 ms attack, 145 ms release. Dry level stays intact."):tr("Освободить место для голоса.","Make space for the voice.");
+        if(i==RoomKey)return tr("Карта использует конфликты из Build. Для внешнего ключа направь голос на боковой вход.","Map uses conflicts from Build. For External, route a vocal to the sidechain.");
+        if(i==YardLearn)return tr("При сборке подобрать отражения и защиту, учесть исходную панораму.","Fit reflections and guard on Build, taking existing stereo balance into account.");
         if(i==BasementOn)return tr("Открыть обработку низа.","Enable low-end processing.");
         if(i==Small)return detail?tr("Моно с фильтром 150 Гц, 24 дБ/окт. Проверь, слышен ли рисунок. Отпусти перед записью в реальном времени.","Mono with a 150 Hz high-pass at 24 dB/oct. Check the bass rhythm. Release before recording in real time."):tr("Удерживай, чтобы проверить бас без глубокого низа.","Hold to check the bass without deep lows.");
         if(i==SubDb)return detail?tr("Полка по центру около 90 Гц. При гуле попробуй −1 дБ и сравни атаку бочки.","Mid-channel shelf around 90 Hz. Try -1 dB for boom and check kick impact."):tr("Изменить вес саба.","Change the weight of the sub.");
@@ -112,7 +120,7 @@ class View final:public AudioProcessorEditor,private Timer{
             msg=result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
                 label(i)+"   /   "+String(result)+tr(" дорожек"," tracks");
             hover=-1;
-        }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn)p.set(i,1-p.get(i));
+        }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn)p.set(i,1-p.get(i));
         else if(i==RoleId||i==Group||i==Scene||i==Band){
             PopupMenu m;for(int v=0;v<=spec[i].hi;++v)m.addItem(v+1,choice(i,v),true,p.num(i)==v);
             m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(hit[i])),[safe=Component::SafePointer<View>(this),i](int n){if(safe&&n)safe->p.set(i,float(n-1));});

@@ -12,7 +12,7 @@ if(page!=3&&page!=8){
 if(page<=3){
     int on=page==1?EqOn:page==2?CompOn:FieldOn;
     button(on,{481,370,109,28},p.num(on)?tr("Включён","Enabled"):tr("Обход","Bypass"),p.num(on));
-    txt(amt==0?tr("Оригинал · 0%","Original · 0%"):tr("Власть  ","Control  ")+String(amt*100,1)+" %",
+    if(page!=3)txt(amt==0?tr("Оригинал · 0%","Original · 0%"):tr("Власть  ","Control  ")+String(amt*100,1)+" %",
         {607,369,238,28},15,dim,Justification::centredRight);
 }
 if(page==1 || page==2){
@@ -57,12 +57,16 @@ if(page==1 || page==2){
         float l=(int(v&65535)-32768)/32768.f,r=(int(v>>16)-32768)/32768.f;
         g.fillEllipse(cx+34*(r-l)-1,cy-34*(l+r)-1,2.5f,2.5f);
     }
-    dial(Spread,571,458,78);
+    button(YardLearn,{599,370,99,28},label(YardLearn),p.num(YardLearn));
+    button(RoomKey,{707,370,138,28},p.num(RoomKey)?tr("Внешний ключ","External key"):tr("Карта","Map"),p.num(RoomKey));
+    dial(Spread,537,454,64);dial(Early,663,453,78);dial(RoomGuard,788,454,56);
     float rho=p.correlation.load();
-    txt(tr("Корреляция","Correlation"),{662,417,180,22},16,dim);
-    txt(String(rho,2),{662,439,180,37},25,rho<0?amber:light);
-    line(669,492,831,492,.6f);g.setColour(amber);g.fillEllipse(746+79*rho,488,8,8);
-    txt("-1          0          +1",{665,498,172,20},14,dim);
+    txt(tr("Связь","Corr.")+"  "+String(rho,2),{36,497,123,25},15,rho<0?amber:light);
+    txt(tr("Панорама  ","Pan  ")+String(p.get(Pan),1),{316,497,127,25},15,dim);
+    float loss=-20*std::log10(1-p.roomDrop.load());
+    txt(tr("Комната   ","Room   ")+String(-loss,1)+" dB",{477,515,145,21},14,amber);
+    g.setColour(dim.withAlpha(.25f));g.fillRect(626,523,212,4);
+    g.setColour(amber);g.fillRect(626,523,int(212*sat(loss/12.f)),4);
 }else if(page==8){
     bool on=p.num(BasementOn);
     button(BasementOn,{475,369,100,30},on?tr("Включён","Enabled"):tr("Обход","Bypass"),on);

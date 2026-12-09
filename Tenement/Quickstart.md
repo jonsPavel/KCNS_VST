@@ -1,4 +1,4 @@
-# KillingCNS · Tenement 0.7.0
+# KillingCNS · Tenement 0.8.0
 
 Windows x64 VST3 effect · Test build
 
@@ -9,6 +9,12 @@ Windows x64 VST3 effect · Test build
 3. Add one Desk before mastering. Select Balance and try 35–40% control. Press Listen, play a busy 10–60 second section without looping, stop and press Build. The host must supply transport time. Build updates level, pan, the learned reduction curve, Glass and Courtyard. Blade stays under manual control.
 4. Replay the same section. Use Send after changing a scene or control on the Desk. Compare toggles the two latest track states without loudness matching. Send 0% for the original signal after smoothing. Limit caps an individual track. Rebuild after moving parts.
 5. Press Check, replay the same passage, stop and press Result. Open Ear on the lead or kick to compare the estimate and the measured input/output competition. A lower number means less overlap under this model. Listen for missing body or unnatural gaps before accepting the change.
+
+## Courtyard / Depth and vocal space
+
+Enable Courtyard on guitar. Try Width 100%, Early 25% and Guard 6 dB. Balance lets you hear the early reflections alone. Next door adds the Space tail. Map follows the learned overlap curve on replay. Assign Lead to the voice and run Listen and Build. For live ducking switch to External key and route the voice into the sidechain. Keep the separate Channel key at zero to leave the dry signal alone. Check Blade and Yield too.
+
+Learn fits Early and Guard and considers the existing input balance when placing layers. Turn Learn off to keep manual Early and Guard values on Build. Build still sets Pan and Width. Check the result in mono. Bass and Kick skip early reflections.
 
 ## Basement / Bass harmonics
 

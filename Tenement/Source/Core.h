@@ -12,7 +12,7 @@ using Bands=std::array<float,B>;
 using Curve=std::array<int,N>;
 using Auditory=std::array<float,16>;
 using Quarters=std::array<float,4>;
-struct Frame{int time=-1; Bands e{}; Auditory bands{}; float peak=0,correlation=0; Quarters shortPower{};};
+struct Frame{int time=-1; Bands e{}; Auditory bands{}; float peak=0,correlation=0,balance=0; Quarters shortPower{};};
 // Broad overlapping analysis channels on an ERB-number grid. Not an SPL model.
 struct Ear{
     Auditory g{},a1{},a2{},z1[2]{},z2[2]{},power{};
@@ -65,7 +65,7 @@ struct Capture{
                 for(float& x:acc)x/=samples;
                 auto& f=frames[i];f={last,acc};
                 for(int q=0;q<4;q++)f.shortPower[q]=energy[q]/std::max(1,lengths[q]);
-                f.peak=ear.peak;f.correlation=std::clamp(ear.lr/std::sqrt(ear.ll*ear.rr+1.e-22f),-1.f,1.f);
+                f.balance=(ear.rr-ear.ll)/(ear.ll+ear.rr+1.e-20f);f.peak=ear.peak;f.correlation=std::clamp(ear.lr/std::sqrt(ear.ll*ear.rr+1.e-22f),-1.f,1.f);
                 for(int b=0;b<16;++b)f.bands[b]=ear.power[b]*.5f/samples;
                 count.store(i+1,std::memory_order_release);
             }
@@ -155,19 +155,22 @@ inline Plan solve(const std::vector<Stats>& data,int idx,int rank){
     }
     return p;
 }
+#include "Courtyard.h"
 struct Settings{
     int role=0,scene=0,seed=0,band=0;
     float amount=0,trim=0,pan=0,cut=0,space=0,motion=0,key=0;
+    float early=0,guard=0;bool roomKey=false;
     bool then=true;
 };
 struct Engine{
+    Courtyard yard;
     float sr=48000,alpha[5]{},lp[2][5]{},smooth=0,env=0,sc=0,wetLP[2]{},phase=0;
     float trim=1,pan=0,cut[B]{},room=0,move=0,width=1,tone=0,pole=0;
     float allpass[2][4]{},phMix=0,echoDelay[2]{.14f,.19f},feedback=.38f,shade=.25f;
     int pos=0,len=0,age=0;
     void clearFx(){
         for(auto& row:allpass)for(auto& z:row)z=0;
-        phMix=0;echoDelay[0]=.14f;echoDelay[1]=.19f;feedback=.38f;shade=.25f;
+        yard.reset();phMix=0;echoDelay[0]=.14f;echoDelay[1]=.19f;feedback=.38f;shade=.25f;
     }
     void clear(){
         clearFx();for(auto& row:lp)for(auto& z:row)z=0;
@@ -178,6 +181,7 @@ struct Engine{
     void prepare(double fs){
         *this=Engine{};sr=float(fs);len=int(.48*sr)+2;
         for(auto& v:mem)v.resize(len);
+        yard.prepare(sr);
         constexpr float hz[]={105,280,750,2050,5700};
         for(int i=0;i<5;++i)alpha[i]=1-std::exp(-6.2831853f*std::min(.42f,hz[i]/sr));
         pole=1-std::exp(-1.f/(.009f*sr));
@@ -252,8 +256,15 @@ struct Engine{
         float fb=feedback;
         mem[0][pos]=L+fb*wetLP[1];mem[1][pos]=R+fb*wetLP[0];
         float w=room*(1-.84f*sat(env*5));
+        float el=0,er=0;
+        if(s.early||s.guard||yard.level||yard.duck){
+            float cue=s.roomKey?sat((sc-.003f)*10.f):curve;
+            yard.process(L,R,low?0.f:q*s.early,q*s.guard,cue,el,er);
+            w*=1-yard.duck;
+        }
         L+=move*(u-.38f*L)+w*(wetLP[0]+.38f*tap(1,.337f));
         R+=move*(v-.38f*R)+w*(wetLP[1]+.38f*tap(0,.375f));
+        L+=el*(1-yard.duck);R+=er*(1-yard.duck);
         if(++pos==len)pos=0;if(age<len)++age;
     }
 };
