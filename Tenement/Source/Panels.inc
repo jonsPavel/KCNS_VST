@@ -5,7 +5,11 @@ auto line=[&](float x,float y,float xx,float yy,float alpha=.18f){
     g.setColour(dim.withAlpha(alpha));g.drawLine(x,y,xx,yy,1.f);};
 const int x0=38,y0=380,gw=405,gh=130;
 g.setColour(Colours::black.withAlpha(.2f));g.fillRoundedRectangle(26,367,430,171,6);
-if(page!=3&&page!=8){
+if(page==4){
+    button(Overlap,{475,369,182,30},label(Overlap),!showTimbre);
+    button(ColourView,{665,369,182,30},label(ColourView),showTimbre);
+}
+if(page!=3&&page!=8&&!(page==4&&showTimbre)){
     for(int i=0;i<5;i++)line(x0,y0+i*gh*.25f,x0+gw,y0+i*gh*.25f);
     for(int i=0;i<=6;i++)line(x0+gw*i/6.f,y0,x0+gw*i/6.f,y0+gh);
 }
@@ -85,7 +89,8 @@ if(page==1 || page==2){
     }
     txt(tr("Гармоники на входе","Input harmonics"),{47,510,386,25},14,dim);
     auto ratio=[&](float x){return v[2]>1.e-9f?String(10*std::log10(std::max(1.e-9f,x/v[2])),1):String("--");};
-    txt(String("150 Hz    ")+ratio(v[3])+String::fromUTF8("  →  ")+ratio(v[4])+" dB",{468,511,383,26},16,amber);
+    button(QuickBass,{475,513,120,25},label(QuickBass),p.num(QuickBass));
+    txt(String("150 Hz    ")+ratio(v[3])+String::fromUTF8("  →  ")+ratio(v[4])+" dB",{598,511,249,26},16,amber);
 }else if(page==7){
     bool enabled=p.num(PulseOn);
     button(PulseOn,{475,369,100,30},enabled?tr("Включён","Enabled"):tr("Обход","Bypass"),enabled);
@@ -177,6 +182,39 @@ if(page==1 || page==2){
         txt(label(Select+i),{x-33,510,66,22},13,i==selected?amber:dim);
     }
     txt("-12 dB",{39,487,53,21},12,dim);
+}else if(page==4&&showTimbre){
+    const auto& z=p.timbre;
+    if(!p.timbreReady.load()){
+        txt(tr("Нет парных измерений","No paired measurements"),{33,417,416,31},21,paper);
+        txt(tr("Пульт   /   Проверить   →   Итог","Desk   /   Check   →   Result"),{33,452,416,26},16,light);
+        txt(tr("Проиграй один фрагмент без повтора.","Play one section without looping."),{472,438,375,24},16,dim);
+        txt(tr("Останови и нажми Итог.","Stop playback and press Result."),{472,466,375,24},16,dim);
+    }else{
+        auto db=[](float x){return (x>.049f?String("+"):String())+String(std::abs(x)<.05f?0.f:x,1)+" dB";};
+        auto pct=[](float x){return String(x*100,1)+" %";};
+        auto sec=[](int t){return String(t*.04,2)+" s";};
+        float scale=std::max(.05f,std::ceil(z.maximum*20.f)*.05f);
+        txt(tr("Форма   ","Shape   ")+pct(z.change),{38,373,164,26},18,light,Justification::centredLeft);
+        txt(tr("Пик   ","Peak   ")+pct(z.maximum)+"   /   "+sec(z.worst),{187,373,257,26},15,amber,Justification::centredRight);
+        for(int j=0;j<4;j++)line(38,407+j*31,443,407+j*31);
+        int peakBin=(z.worst-z.first)*Timbre::columns/(z.last-z.first+1);
+        for(int j=0;j<Timbre::columns;j++){
+            float h=93*sat(z.trace[j]/scale);
+            g.setColour(j==peakBin?amber:light.withAlpha(.75f));
+            g.fillRect(38.f+405.f*j/Timbre::columns,500-h,2.55f,h);
+        }
+        txt(sec(z.first),{38,505,125,24},14,dim,Justification::centredLeft);
+        txt(tr("Шкала   ","Scale   ")+pct(scale),{159,505,166,24},14,dim);
+        txt(sec(z.last+1),{319,505,124,24},14,dim,Justification::centredRight);
+        auto row=[&](int y,String name,String value){
+            txt(name,{478,y,239,27},16,dim,Justification::centredLeft);
+            txt(value,{711,y,132,27},18,paper,Justification::centredRight);
+        };
+        row(406,tr("Уровень","Level"),z.muted?tr("Тишина","Muted"):db(z.level));
+        row(438,tr("Срез 150 Гц · доля","HP 150 · relative"),z.hpValid?db(z.translation):String("--"));
+        row(470,tr("Атака","Attack")+"   /   "+String(z.onsets),z.onsets?db(z.attack):String("--"));
+        row(502,tr("Энергия в паузах","Output in gaps"),pct(z.tails));
+    }
 }else{
     float mx=1e-12f;
     for(auto& a:p.spectrum)mx=std::max(mx,a.load());
@@ -186,9 +224,10 @@ if(page==1 || page==2){
         g.fillRect(40.f+j*25.3f,510-h,19.f,mx<=1e-12f?0.f:h);
     }
     for(int j:{0,5,10,15})txt(String(int(Ear::center(j)+.5))+" Hz",{21+j*25,511,67,21},12,dim);
-    txt(tr("Конкуренция · прогноз","Competition · estimate"),{471,374,377,25},18,paper);
+    txt(tr("Прогноз","Estimate"),{475,411,135,36},16,dim,Justification::centredLeft);
     auto metric=[](float z){return z<0?String("--"):String(z,3);};
-    txt(metric(p.riskIn.load())+String::fromUTF8("   →   ")+metric(p.riskOut.load()),{472,404,372,40},28,amber);
-    txt(tr("Повтор · вход и выход","Replay · input and output"),{464,458,390,23},15,dim);
-    txt(metric(p.measuredIn.load())+String::fromUTF8("   →   ")+metric(p.measuredOut.load()),{468,486,385,32},22,light);
+    txt(metric(p.riskIn.load())+String::fromUTF8("   →   ")+metric(p.riskOut.load()),{591,409,256,40},24,amber);
+    txt(tr("Повтор","Replay"),{475,464,135,36},16,dim,Justification::centredLeft);
+    txt(metric(p.measuredIn.load())+String::fromUTF8("   →   ")+metric(p.measuredOut.load()),{591,462,256,40},24,light);
+    txt(tr("Вход   →   выход","Input   →   output"),{590,503,256,27},14,dim);
 }

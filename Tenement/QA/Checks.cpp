@@ -8,9 +8,9 @@ struct Clock:AudioPlayHead{
     Optional<PositionInfo> getPosition()const override{PositionInfo p;p.setTimeInSamples(t);p.setIsPlaying(true);return p;}
 };
 #include "Demo.h"
-void shot(Node& p,String path,int page=0){
+void shot(Node& p,String path,int page=0,bool timbre=false){
     std::unique_ptr<AudioProcessorEditor> ui(p.createEditor());
-    static_cast<View*>(ui.get())->showPage(page);
+    static_cast<View*>(ui.get())->showPage(page,timbre);
     auto image=ui->createComponentSnapshot(ui->getLocalBounds());
     FileOutputStream file(File::getCurrentWorkingDirectory().getChildFile(path));
     file.setPosition(0);file.truncate();PNGImageFormat().writeImageToStream(image,file);
@@ -57,6 +57,8 @@ int main(){
         ui->mouseUp(down);CHECK(!bed->monitorRemoved.load())
         click(797,330,0);click(510,386,0);click(630,386,0);
         CHECK(bed->num(BasementOn)&&bed->num(BasementLearn))
+        click(530,525,0);CHECK(bed->num(QuickBass))
+        click(530,525,0);CHECK(!bed->num(QuickBass))
         ui->mouseDown(down);CHECK(bed->smallSpeaker.load())
         ui->mouseUp(down);CHECK(!bed->smallSpeaker.load())
         ui->mouseDown(down);ui.reset();CHECK(!bed->smallSpeaker.load())
@@ -115,6 +117,9 @@ int main(){
         std::cout<<"role "<<n->num(RoleId)<<" estimate "<<n->riskIn.load()<<" -> "<<n->riskOut.load()<<" replay "<<n->measuredIn.load()<<" -> "<<n->measuredOut.load()<<std::endl;
         CHECK(n->measuredIn.load()>0 && n->measuredOut.load()<n->measuredIn.load())
     }
+    CHECK(bed->timbreReady&&lead->timbreReady&&bass->timbreReady)
+    CHECK(lead->timbre.tails>0)
+    std::cout<<"Lead gap fraction "<<lead->timbre.tails<<" onsets "<<lead->timbre.onsets<<std::endl;
     shot(*lead,"ear.png",4);
     shot(*bed,"glass.png",1);
     shot(*bed,"yard.png",3);shot(*bed,"courtyard.png",3);
@@ -348,12 +353,61 @@ int main(){
         }
         shot(*hit,"pulse.png",7);
     }
+    {
+        auto panel=make(Desk,23),ref=make(Guitar,23),note=make(Bass,23);
+        note->set(Power,100);note->set(BasementOn,1);note->set(Translate,55);
+        constexpr int notes[]={28,28,31,26,24,24,26,23};
+        auto run=[&](int block){
+            ref->reset();note->reset();
+            panel->group(Node::Check);
+            for(int k=0;k<8*48000+128;k+=block){
+                clk.t=k;AudioBuffer<float> x(2,block);
+                for(int j=0;j<block;j++){
+                    double t=((k+j)%48000)/48000.;
+                    double f=440*std::pow(2.,(notes[((k+j)/48000)%8]-69)/12.);
+                    double ph=6.28318530718*(t*f+.45*(1-std::exp(-48*t)));
+                    double env=(1-std::exp(-170*t))*std::exp(-.94*t)*std::clamp((.95-t)*16,0.,1.);
+                    float a=float(.36*env*(std::sin(ph)+.105*std::sin(2*ph)+.05*std::sin(3*ph)));
+                    for(int c=0;c<2;c++)x.setSample(c,j,a);
+                }
+                ref->processBlock(x,midi);note->processBlock(x,midi);
+            }
+            return panel->group(Node::Report);
+        };
+        CHECK(run(128)==2)
+        CHECK(ref->timbreReady&&ref->timbre.change==0&&ref->timbre.level==0&&ref->timbre.translation==0)
+        auto z=note->timbre;
+        std::cout<<"Bass shape % "<<100*z.change<<" peak % "<<100*z.maximum<<" at s "<<.04*z.worst
+                 <<" level dB "<<z.level<<" HP relative dB "<<z.translation<<" attack dB "<<z.attack
+                 <<" events "<<z.onsets<<std::endl;
+        CHECK(note->timbreReady&&z.change>.01f&&z.hpValid&&z.translation>10&&z.onsets==7)
+        CHECK(run(511)==2&&std::abs(z.translation-note->timbre.translation)<.001)
+        shot(*note,"timbre.png",4,true);
+        auto& frames=ref->rendered.frames;
+        for(auto& v:frames){
+            for(float& b:v.bands)b*=4;
+            for(float& q:v.shortPower)q*=4;
+            v.full*=4;v.hp*=4;
+        }
+        auto gainOnly=Timbre::compare(ref->capture,ref->rendered);
+        std::cout<<"Gain-only level "<<gainOnly.level<<" shape "<<gainOnly.change<<" HP "<<gainOnly.translation<<std::endl;
+        CHECK(std::abs(gainOnly.level-6.0206f)<.001f&&gainOnly.change==0&&gainOnly.translation==0&&gainOnly.attack==0)
+        frames[7].time++;
+        CHECK(Timbre::compare(ref->capture,ref->rendered).active==0)
+        frames[7].time--;
+        for(auto& v:frames){v.bands={};v.full=v.hp=0;}
+        auto mute=Timbre::compare(ref->capture,ref->rendered);
+        CHECK(mute.muted&&!mute.hpValid&&mute.change>.99f)
+        CHECK(panel->group(Node::Check)==2&&!note->timbreReady)
+        CHECK(panel->group(Node::Report)<0)
+        std::cout<<"PASS gain invariance, mute, mismatched timing, rearm, block sizes, HP 150"<<std::endl;
+    }
     demo(clk);std::vector<std::unique_ptr<Node>> nodes;
     for(int j=0;j<32;++j){auto n=make(Guitar);n->set(Power,100);n->set(Scene,3);nodes.push_back(std::move(n));}
     for(int mode:{0,1,2})for(int size:{64,128,512}){
         for(auto& n:nodes){
             n->set(EqOn,1);n->set(CompOn,1);n->set(FieldOn,1);n->set(BladeOn,1);n->set(WhisperOn,1);n->set(PulseOn,1);n->set(PulseBody,-.5f);n->set(MidGain,-1.5f);n->set(Spread,135);n->set(Early,40);n->set(RoomGuard,9);
-            n->set(BasementOn,1);n->set(Translate,50);
+            n->set(BasementOn,1);n->set(Translate,50);n->set(QuickBass,1);
             n->audit=mode==2;
             if(mode)n->capture.arm();
             if(mode==2)n->rendered.arm();

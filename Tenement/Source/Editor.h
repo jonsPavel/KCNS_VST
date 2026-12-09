@@ -4,13 +4,17 @@ class View final:public AudioProcessorEditor,private Timer{
     Node& p;
     using Box=Rectangle<int>;
     static constexpr int Tabs=Count+7;
-    static constexpr int Select=Tabs+9,Delta=Select+3,Small=Delta+1;
-    Box hit[Small+1]{};
+    static constexpr int Select=Tabs+9,Delta=Select+3,Small=Delta+1,Overlap=Small+1,ColourView=Overlap+1;
+    Box hit[ColourView+1]{};
+    bool showTimbre=false;
     int page=0,selected=1;
     int hover=-1,drag=-1;float start=0;uint32 entered=0;
     String msg; bool en=false;
     String tr(const char* ru,const char* eng)const{return String::fromUTF8(en?eng:ru);}
     String label(int j)const{
+        if(j==QuickBass)return tr("Короткие","Short notes");
+        if(j==Overlap)return tr("Конкуренция","Overlap");
+        if(j==ColourView)return tr("Тембр","Timbre");
         if(j==Early)return tr("Отражения, %","Early, %");
         if(j==RoomGuard)return tr("Защита, дБ","Guard, dB");
         if(j==RoomKey)return tr("Источник","Source");
@@ -41,6 +45,10 @@ class View final:public AudioProcessorEditor,private Timer{
         return StringArray::fromTokens(tr("Баланс|Окно|На пролёте|За стеной|До обрыва|Электричка","Balance|Window|Landing|Next door|Breaking point|First train"),"|","")[v];
     }
     String help(int i,bool detail)const{
+        if(i==QuickBass)return detail?tr("Два совпавших периода разрешают ранние гармоники до 65% от заданной силы. На слайдах и аккордах проверь артефакты.","Two matching pitch estimates allow up to 65% of the selected strength early. Check slides and chords for artifacts."):tr("Помочь коротким басовым нотам.","Bring out short bass notes.");
+        if(i==ColourView)return detail?tr("Форма сравнивает доли 16 полос. 150 Гц показывает изменение доли верхней части спектра с поправкой на уровень.","Shape compares 16 band shares. HP 150 shows the level-matched change above the cutoff."):tr("Сравнить вход и выход последней проверки.","Compare input and output from the last Check.");
+        if(i==Overlap)return tr("Посмотреть конкуренцию с голосом или бочкой.","Inspect competition with vocal or kick.");
+        if(i<0&&page==4&&showTimbre&&p.timbreReady.load())return tr("Янтарная метка — самый заметный сдвиг. Измени предел на «Канале» и повтори проверку.","Amber marks the largest shift. Adjust Limit on Channel and repeat Check to compare.");
         if(i==Early)return detail?tr("Шесть отражений от 8 до 42 мс. Для гитары начни с 25%. На басе и бочке отключены.","Six reflections from 8 to 42 ms. Try 25% on guitar. Disabled for bass and kick."):tr("Добавить глубину ранними отражениями.","Add depth with early reflections.");
         if(i==RoomGuard)return detail?tr("Ослабляет отражения и хвост Space при конфликте. Атака 4 мс, возврат 145 мс. Прямой сигнал сохраняется.","Ducks early reflections and Space tails during overlap. 4 ms attack, 145 ms release. Dry level stays intact."):tr("Освободить место для голоса.","Make space for the voice.");
         if(i==RoomKey)return tr("Карта использует конфликты из Build. Для внешнего ключа направь голос на боковой вход.","Map uses conflicts from Build. For External, route a vocal to the sidechain.");
@@ -93,7 +101,7 @@ class View final:public AudioProcessorEditor,private Timer{
         return label(i)+tr("  ·  Нажми для выбора.","  ·  Click to select.");
     }
     void timerCallback()override{repaint();}
-    int find(Point<int> pt){for(int i=0;i<=Small;++i)if(hit[i].contains(pt))return i;return -1;}
+    int find(Point<int> pt){for(int i=0;i<=ColourView;++i)if(hit[i].contains(pt))return i;return -1;}
     void mouseMove(const MouseEvent&e)override{int i=find(e.getPosition());if(i!=hover){hover=i;entered=Time::getMillisecondCounter();repaint();}}
     void mouseExit(const MouseEvent&)override{hover=-1;p.monitorRemoved=false;p.smallSpeaker=false;}
     void mouseDown(const MouseEvent&e)override{
@@ -101,7 +109,8 @@ class View final:public AudioProcessorEditor,private Timer{
             p.set(Language,1-p.num(Language));hover=-1;msg.clear();repaint();return;
         }
         int i=find(e.getPosition());if(i<0)return;msg.clear();
-        if(i==Small){
+        if(i==Overlap||i==ColourView){showTimbre=i==ColourView;hover=-1;}
+        else if(i==Small){
             if(p.num(BasementOn)&&p.num(RoleId)>Off&&p.num(RoleId)<Desk&&std::min(p.get(Power),p.get(Limit))>0&&!p.capture.enabled.load()&&!p.audit.load())p.smallSpeaker=true;
             else msg=tr("Включи «Подвал», подними власть и заверши анализ.","Enable Basement, raise control and finish analysis.");
             hover=-1;
@@ -120,7 +129,7 @@ class View final:public AudioProcessorEditor,private Timer{
             msg=result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
                 label(i)+"   /   "+String(result)+tr(" дорожек"," tracks");
             hover=-1;
-        }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn)p.set(i,1-p.get(i));
+        }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn||i==QuickBass)p.set(i,1-p.get(i));
         else if(i==RoleId||i==Group||i==Scene||i==Band){
             PopupMenu m;for(int v=0;v<=spec[i].hi;++v)m.addItem(v+1,choice(i,v),true,p.num(i)==v);
             m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(hit[i])),[safe=Component::SafePointer<View>(this),i](int n){if(safe&&n)safe->p.set(i,float(n-1));});
@@ -138,7 +147,7 @@ class View final:public AudioProcessorEditor,private Timer{
 public:
     ~View()override{p.monitorRemoved=false;p.smallSpeaker=false;}
     View(Node& proc):AudioProcessorEditor(proc),p(proc){setSize(874,600);startTimerHz(12);}
-    void showPage(int n){page=n;}
+    void showPage(int n,bool timbre=false){page=n;showTimbre=timbre;}
     void paint(Graphics& g)override{
         en=p.num(Language);bool then=p.num(Then),desk=p.num(RoleId)==Desk;
         for(auto& b:hit)b={};

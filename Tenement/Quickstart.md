@@ -1,4 +1,4 @@
-# KillingCNS · Tenement 0.8.0
+# KillingCNS · Tenement 0.9.0
 
 Windows x64 VST3 effect · Test build
 
@@ -10,6 +10,12 @@ Windows x64 VST3 effect · Test build
 4. Replay the same section. Use Send after changing a scene or control on the Desk. Compare toggles the two latest track states without loudness matching. Send 0% for the original signal after smoothing. Limit caps an individual track. Rebuild after moving parts.
 5. Press Check, replay the same passage, stop and press Result. Open Ear on the lead or kick to compare the estimate and the measured input/output competition. A lower number means less overlap under this model. Listen for missing body or unnatural gaps before accepting the change.
 
+## Ear / Timbre
+
+Run Check on Desk, play a continuous section with at least two active tracks, stop and press Result. On the track open Ear and choose Timbre. Shape compares relative band energies. The amber marker shows the largest change in project seconds. Level tracks active RMS. HP 150 measures the change in the fraction of power above the cutoff. Attack compares the first 20 ms to the following 80 ms at detected input onsets. Output in gaps measures energy during quiet input windows.
+
+These values describe the last pass. Repeat Check after edits. A large shift can be intentional. Try changing the responsible module or reducing Channel Limit before repeating the test.
+
 ## Courtyard / Depth and vocal space
 
 Enable Courtyard on guitar. Try Width 100%, Early 25% and Guard 6 dB. Balance lets you hear the early reflections alone. Next door adds the Space tail. Map follows the learned overlap curve on replay. Assign Lead to the voice and run Listen and Build. For live ducking switch to External key and route the voice into the sidechain. Keep the separate Channel key at zero to leave the dry signal alone. Check Blade and Yield too.
@@ -20,7 +26,7 @@ Learn fits Early and Guard and considers the existing input balance when placing
 
 On the Bass track enable Basement and raise Plugin control. Leave Sub at 0 dB and Centre at 0%. Try Harmonics at 30–55%. Hold the 150 Hz button to hear the processed track in high-passed mono. Compare with Harmonics at zero. Release before recording. Other tracks still play full range. The display shows estimated input partials and the relative mono level above the cutoff before and after processing.
 
-Check the full mix again. Sub adjusts the low centre level. Centre narrows low frequencies. Learn on Bass lets Listen and Build set all three controls. Disable Learn to retain manual edits. The detector needs about 140 ms to start. Short notes, slides and chords can give unreliable pitch readings. Use this on a separate bass track and check peaks before mastering.
+Check the full mix again. Sub adjusts the low centre level. Centre narrows low frequencies. Learn on Bass lets Listen and Build set all three controls. Disable Learn to retain manual edits. The standard detector needs about 140 ms to start. For a staccato bass try Short notes. It enables an earlier, weaker harmonic contribution after two matching short estimates. Leave it off for the original behaviour. Short notes, slides and chords can give unreliable pitch readings. Use this on a separate bass track and check peaks before mastering.
 
 ## Pulse / Transient shaper
 

@@ -1,0 +1,13 @@
+80 ms: HP150 delta dB -0.013 full delta dB -0.0 first difference > -50 dBFS ms [None, None, None, None]
+Short mode timing [50, 60, 60, 60]
+Short notes HP150 dB 2.879 full dB 0.005
+160 ms: HP150 delta dB 7.829 full delta dB 0.026 first difference > -50 dBFS ms [100, 80, 110, 120]
+Short mode timing [50, 60, 60, 60]
+Short notes HP150 dB 9.426 full dB 0.041
+320 ms: HP150 delta dB 11.845 full delta dB 0.072 first difference > -50 dBFS ms [100, 80, 110, 120]
+Short mode timing [50, 60, 60, 60]
+Short notes HP150 dB 12.263 full dB 0.08
+640 ms: HP150 delta dB 13.129 full delta dB 0.094 first difference > -50 dBFS ms [100, 80, 110, 120]
+Short mode timing [50, 60, 60, 60]
+Short notes HP150 dB 13.336 full dB 0.099
+PASS same input, 128/511 samples. Seconds per pass 11.0

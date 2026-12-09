@@ -21,6 +21,20 @@ int main(){
             assert(std::abs(cents)<18&&std::abs(fund)<.25);
             if(freq<=82.5)assert(hp>1);
         }
+        for(int test=0;test<4;test++){
+            Basement z;z.prepare(rate);std::mt19937 rng(901);std::normal_distribution<float> noise(0,.1f);
+            float highest=0;
+            for(int i=0;i<rate*2;i++){
+                float l=test==0?noise(rng):test==1?0.f:test==2?(i==rate/3?.8f:0.f):
+                    float(.25*std::sin(Basement::tau*55*i/rate));
+                float r=test==3?-l:l;
+                z.process(l,r,1,{true,0,1,0,true},false);
+                highest=std::max(highest,z.earlyGate);
+                assert(std::isfinite(l)&&std::isfinite(r));
+            }
+            std::cout<<"short "<<rate<<" noise/silence/impulse/anti "<<test<<" max gate "<<highest<<std::endl;
+            assert(highest==0);
+        }
         for(int test=0;test<5;test++){
             Basement z;z.prepare(rate);std::mt19937 rng(70);std::normal_distribution<float> noise(0,.1f);
             float highest=0;double a=0,b=0;

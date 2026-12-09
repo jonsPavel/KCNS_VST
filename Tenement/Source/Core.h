@@ -12,7 +12,7 @@ using Bands=std::array<float,B>;
 using Curve=std::array<int,N>;
 using Auditory=std::array<float,16>;
 using Quarters=std::array<float,4>;
-struct Frame{int time=-1; Bands e{}; Auditory bands{}; float peak=0,correlation=0,balance=0; Quarters shortPower{};};
+struct Frame{int time=-1; Bands e{}; Auditory bands{}; float peak=0,correlation=0,balance=0; Quarters shortPower{}; float full=0,hp=0;};
 // Broad overlapping analysis channels on an ERB-number grid. Not an SPL model.
 struct Ear{
     Auditory g{},a1{},a2{},z1[2]{},z2[2]{},power{};
@@ -48,6 +48,7 @@ struct Capture{
     std::array<Frame,N> frames{};
     std::atomic<int> count{0}, request{0};
     std::atomic<int> seen{0}; int last=-1, samples=0;
+    double highEnergy=0;
     Bands acc{};
     Quarters energy{};
     std::array<int,4> lengths{};
@@ -57,7 +58,7 @@ struct Capture{
         int r=request.load();
         if(r!=seen){count.store(0);last=-1;samples=0;acc={};ear.restart();seen=r;}
     }
-    void record(int tick, const Bands& l,const Bands& r,float left,float right,int quarter=-1){
+    void record(int tick, const Bands& l,const Bands& r,float left,float right,int quarter=-1,float high=0){
         if(!seen||tick<0||count.load(std::memory_order_relaxed)>=N)return;
         if(last!=tick){
             if(samples){
@@ -65,15 +66,16 @@ struct Capture{
                 for(float& x:acc)x/=samples;
                 auto& f=frames[i];f={last,acc};
                 for(int q=0;q<4;q++)f.shortPower[q]=energy[q]/std::max(1,lengths[q]);
+                f.full=.5f*(ear.ll+ear.rr)/samples;f.hp=float(highEnergy/samples);
                 f.balance=(ear.rr-ear.ll)/(ear.ll+ear.rr+1.e-20f);f.peak=ear.peak;f.correlation=std::clamp(ear.lr/std::sqrt(ear.ll*ear.rr+1.e-22f),-1.f,1.f);
                 for(int b=0;b<16;++b)f.bands[b]=ear.power[b]*.5f/samples;
                 count.store(i+1,std::memory_order_release);
             }
             if(last+1!=tick)ear.restart();else ear.clear();
-            acc={};energy={};lengths={};samples=0;last=tick;
+            acc={};energy={};lengths={};highEnergy=0;samples=0;last=tick;
         }
         if(quarter>=0){energy[quarter]+=.5f*(left*left+right*right);++lengths[quarter];}
-        ear.push(left,right);
+        highEnergy+=high;ear.push(left,right);
         for(int i=0;i<B;++i)acc[i]+=.5f*(l[i]*l[i]+r[i]*r[i]);
         ++samples;
     }
@@ -197,9 +199,9 @@ struct Engine{
         return mem[c][a]+(d-i)*(mem[c][a?a-1:len-1]-mem[c][a]);
     }
     void process(float& L,float& R,float key,const Settings& s,float curve,float gain,
-                 Capture& cap,int tick,int quarter=-1,float eventGain=1.f){
+                 Capture& cap,int tick,int quarter=-1,float eventGain=1.f,float high=0){
         Bands a=split(L,0),b=split(R,1);
-        cap.record(tick,a,b,L,R,quarter);
+        cap.record(tick,a,b,L,R,quarter,high);
         float q=s.amount;
         smooth+=pole*(q-smooth);
         if(q==0 && smooth<.00001f){

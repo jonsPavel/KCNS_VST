@@ -6,6 +6,7 @@
 #include "Whisper.h"
 #include "Pulse.h"
 #include "Basement.h"
+#include "Timbre.h"
 #include "Meter.h"
 #include "Optimizer.h"
 using namespace juce;
@@ -15,7 +16,7 @@ enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Ba
     BladeOn,BladeKey,BladeLow,BladeMid,BladeHigh,DepthLow,DepthMid,DepthHigh,
     WhisperOn,WhisperThreshold,WhisperRange,WhisperGuard,WhisperLearn,
     PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,
-    BasementOn,SubDb,Translate,CenterBass,BasementLearn,Early,RoomGuard,RoomKey,YardLearn,Count};
+    BasementOn,SubDb,Translate,CenterBass,BasementLearn,Early,RoomGuard,RoomKey,YardLearn,QuickBass,Count};
 struct Spec{const char* id;const char* name;float lo,hi,step,initial;};
 static constexpr Spec spec[]={
 {"role","Role",0,10,1,0},{"group","Room",0,32,1,0},{"power","Authority",0,100,.1f,0},
@@ -41,7 +42,8 @@ static constexpr Spec spec[]={
 {"translate","Basement harmonics",0,100,.1f,0},{"center_bass","Basement centre",0,100,.1f,0},
 {"basement_learn","Basement learn on build",0,1,1,0},
 {"early","Courtyard reflections",0,100,.1f,0},{"room_guard","Courtyard guard dB",0,12,.1f,0},
-{"room_key","Courtyard external key",0,1,1,0},{"yard_learn","Courtyard learn on build",0,1,1,0}};
+{"room_key","Courtyard external key",0,1,1,0},{"yard_learn","Courtyard learn on build",0,1,1,0},
+{"short_notes","Basement short notes",0,1,1,0}};
 static_assert(std::size(spec)==Count);
 using State=AudioProcessorValueTreeState;
 static State::ParameterLayout layout(){
@@ -91,6 +93,15 @@ struct Node:AudioProcessor {
     unsigned scopeIndex=0;
     Capture capture;
     Capture rendered;
+    // Only the command thread publishes/reads the detail view. State reload
+    // can invalidate a snapshot from a host thread without touching its data.
+    Timbre timbre;
+    std::atomic<bool> timbreReady{false};
+    Basement::Filter auditHP[4];
+    float highPower(float l,float r,int offset){
+        float a=auditHP[offset].run(l),b=auditHP[offset+1].run(r);
+        return .5f*(a*a+b*b);
+    }
     std::atomic<bool> audit{false};
     std::atomic<float> measuredIn{-1},measuredOut{-1};
     float postFilters[2][5]{};
@@ -138,7 +149,7 @@ struct Node:AudioProcessor {
         for(auto& v:reductionHistory)v=0;
     }
     void prepareToPlay(double fs,int)override{
-        engine.prepare(fs);modules.prepare(fs);blade.prepare(fs);whisper.prepare(fs);
+        timbreReady=false;engine.prepare(fs);modules.prepare(fs);blade.prepare(fs);whisper.prepare(fs);
         pulse.prepare(fs);basement.prepare(fs);resetPulse();
         historyHop=std::max(1,int(std::round(.01*fs)));clearWhisper();
         capture.ear.prepare(fs);rendered.ear.prepare(fs);bus.prepare(fs);
@@ -160,6 +171,7 @@ struct Node:AudioProcessor {
         const bool checking=audit.load();
         if(checking && rendered.seen.load()!=rendered.request.load()){
             rendered.begin();
+            for(auto& f:auditHP)f.set(engine.sr,150,true);
             for(auto& row:postFilters)for(auto& z:row)z=0;
         }
         auto chain=rack();
@@ -180,7 +192,7 @@ struct Node:AudioProcessor {
         wasMetering=metering;
         s.amount=(s.role>Off&&s.role<Desk)?std::min(get(Power),get(Limit))*.01f:0;
         BasementConfig bc{bool(num(BasementOn))&&s.role>Off&&s.role<Desk,
-            std::pow(10.f,.05f*s.amount*get(SubDb))-1,.01f*get(Translate),.01f*get(CenterBass)};
+            std::pow(10.f,.05f*s.amount*get(SubDb))-1,.01f*get(Translate),.01f*get(CenterBass),bool(num(QuickBass))};
         bool audition=allowSpeaker&&smallSpeaker.load()&&bc.on&&s.amount>0;
         if(chain.field){
             s.early=.01f*get(Early);s.guard=1-std::pow(10.f,-.05f*get(RoomGuard));
@@ -221,7 +233,9 @@ struct Node:AudioProcessor {
                     pulseEnd.store(ix+1,std::memory_order_release);pulseCount=0;beforeMax=afterMax=0;
                 }
             }
-            engine.process(a,b,key,s,curve,gain,capture,running&&collecting?tick:-1,sub&3,pulse.scale);
+            const bool inspect=checking&&running&&collecting&&tick>=0&&rendered.count.load(std::memory_order_relaxed)<N;
+            engine.process(a,b,key,s,curve,gain,capture,running&&collecting?tick:-1,sub&3,pulse.scale,
+                           inspect?highPower(a,b,0):0.f);
             modules.process(a,b,s.amount,chain);
             blade.process(a,b,kl,kr,nk>0,s.amount,bs);
             if(bc.on||!basement.idle)basement.process(a,b,s.amount,bc,audition);
@@ -234,7 +248,7 @@ struct Node:AudioProcessor {
                     historyEnd.store(index+1,std::memory_order_release);historyPeak=0;historyCount=0;
                 }
             }
-            if(checking&&running&&rendered.count.load(std::memory_order_relaxed)<N){
+            if(inspect){
                 auto bands=[&](float x,int channel){
                     Bands v;float prev=0;
                     for(int k=0;k<5;k++){
@@ -245,7 +259,7 @@ struct Node:AudioProcessor {
                 };
                 float left=r?a:.5f*(a+b),right=r?b:left;
                 auto u=bands(left,0),v=bands(right,1);
-                rendered.record(tick,u,v,left,right,sub&3);
+                rendered.record(tick,u,v,left,right,sub&3,highPower(left,right,2));
             }
             if((clock&15)==0){
                 auto pack=[](float f){return uint32_t(32768+int(32767*std::clamp(f,-1.f,1.f)));};
@@ -291,7 +305,7 @@ struct Node:AudioProcessor {
             tree.removeProperty("curve",nullptr);
             riskIn=float(tree.getProperty("riskIn",-1.f));riskOut=float(tree.getProperty("riskOut",-1.f));
             for(int i=0;i<16;++i)spectrum[i]=float(tree.getProperty(Identifier("ear"+String(i)),0.f));
-            measuredIn=-1;measuredOut=-1;
+            timbreReady=false;measuredIn=-1;measuredOut=-1;
             for(int i=EqOn;i<Count;++i){
                 if(tree.getChildWithProperty("id",spec[i].id).isValid())continue;
                 ValueTree param("PARAM");
@@ -346,7 +360,7 @@ struct Node:AudioProcessor {
         if(peers.empty())return -3;
         if(op==Listen||op==Check){
             for(auto p:peers){
-                p->measuredIn=-1;p->measuredOut=-1;
+                p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;
                 if(op==Check)p->rendered.arm();
                 p->capture.arm();p->audit.store(op==Check);
             }
@@ -374,6 +388,9 @@ struct Node:AudioProcessor {
             for(size_t i=0;i<peers.size();++i){
                 peers[i]->audit.store(false);
                 peers[i]->capture.enabled.store(false);
+                auto* node=peers[i];
+                node->timbre=Timbre::compare(node->capture,node->rendered);
+                node->timbreReady=node->timbre.active>0;
                 if(!data[i].n||!wet[i].n)continue;
                 peers[i]->measuredIn=before[i].riskBefore;
                 peers[i]->measuredOut=after[i].riskBefore;
@@ -413,7 +430,7 @@ struct Node:AudioProcessor {
         for(size_t i=0;i<peers.size();++i){
             auto p=peers[i];
             p->capture.enabled.store(false);
-            p->measuredIn=-1;p->measuredOut=-1;p->audit.store(false);
+            p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;p->audit.store(false);
             if(op==Undo){
                 if(!p->previous.isEmpty()){
                     MemoryBlock tmp;p->getStateInformation(tmp);

@@ -1,7 +1,7 @@
 #pragma once
 #include "Core.h"
 namespace home {
-struct BasementConfig {bool on=false;float sub=0,colour=0,mono=0;};
+struct BasementConfig {bool on=false;float sub=0,colour=0,mono=0;bool quick=false;};
 
 // Frequency estimation runs on a decimated, band-limited mid channel.
 // Sliding squared differences distribute the cost over time, without an FFT.
@@ -31,7 +31,46 @@ struct Basement {
     float f0=0,certainty=0,gate=0,level=0,subGain=0,mono=0,blend=0;
     float full=0,before=0,after=0,lowPower=0,sidePower=0;
     bool idle=true;
+    // Optional early estimate. A short window only contributes when two
+    // consecutive minima agree. The longer detector keeps its original path.
+    static constexpr int Short=24;
+    double brief[L+1]{},briefEnergy=0;
+    int shortStep=0,shortAge=0,previousLag=0;
+    float earlyGate=0;
+    void resetShort(){
+        shortStep=shortAge=previousLag=0;earlyGate=0;briefEnergy=0;
+        for(auto& d:brief)d=0;
+    }
+    void updateShort(){
+        int n=(pos-1)&255;
+        double v=samples[n],old=samples[(n-Short)&255];
+        // Fill incrementally, even when automation switches modes mid-note.
+        if(shortAge<Short)old=0;
+        briefEnergy+=v*v-old*old;
+        for(int j=1;j<=L;j++){
+            double a=v-samples[(n-j)&255],b=shortAge>=Short?old-samples[(n-Short-j)&255]:0.;
+            brief[j]+=a*a-b*b;
+        }
+        shortAge=std::min(Short+L,shortAge+1);
+        if(++shortStep<6)return;
+        shortStep=0;earlyGate=0;
+        int last=previousLag;previousLag=0;
+        if(shortAge<Short||briefEnergy<Short*1.e-6)return;
+        double total=0;
+        for(int j=1;j<L;j++){
+            double d=std::max(0.,brief[j]);total+=d;
+            if(j<15||d>=brief[j-1]||d>brief[j+1]||d>.15*briefEnergy)continue;
+            double error=d*j/(total+1.e-15);
+            if(error>.095)continue;
+            if(j>55||filled<Short+j)return;
+            previousLag=j;
+            if(last&&std::abs(j-last)<=2)
+                earlyGate=.65f*sat(float((.095-error)/.065))*sat((105.f-rate/j)/20.f);
+            return;
+        }
+    }
     void clear(){
+        resetShort();
         for(auto* f:{&sense,&extract,&overtones,&testIn,&testOut})f->a.x=f->a.y=f->b.x=f->b.y=0;
         rumble.x=rumble.y=0;
         for(auto& v:samples)v=0;
@@ -93,12 +132,15 @@ struct Basement {
         low+=lp*(m-low);side+=lp*(s-side);
         float clean=rumble.run(m);
         float sensed=sense.run(clean);
-        if(++subTick>=div){subTick=0;analyse(sensed);}
+        if(++subTick>=div){
+            subTick=0;analyse(sensed);
+            if(c.quick&&active)updateShort();else if(shortAge)resetShort();
+        }
         float x=extract.run(clean);
         env+=rms*(x*x-env);
         if(active){
             subGain+=glide*(c.sub-subGain);mono+=glide*(amount*c.mono-mono);
-            level+=glide*(amount*c.colour*gate-level);
+            level+=glide*(amount*c.colour*(c.quick?std::max(gate,earlyGate):gate)-level);
         }else{
             subGain-=glide*subGain;mono-=glide*mono;level-=glide*level;
         }
