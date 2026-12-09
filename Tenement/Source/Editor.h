@@ -4,13 +4,16 @@ class View final:public AudioProcessorEditor,private Timer{
     Node& p;
     using Box=Rectangle<int>;
     static constexpr int Tabs=Count+7;
-    static constexpr int Select=Tabs+8,Delta=Select+3;
-    Box hit[Delta+1]{};
+    static constexpr int Select=Tabs+9,Delta=Select+3,Small=Delta+1;
+    Box hit[Small+1]{};
     int page=0,selected=1;
     int hover=-1,drag=-1;float start=0;uint32 entered=0;
     String msg; bool en=false;
     String tr(const char* ru,const char* eng)const{return String::fromUTF8(en?eng:ru);}
     String label(int j)const{
+        if(j==Small)return tr("Держи · 150 Гц","Hold · 150 Hz");
+        if(j==Tabs+8)return tr("Подвал","Basement");
+        if(j>=BasementOn&&j<Count)return StringArray::fromTokens(tr("Подвал|Саб, дБ|Гармоники, %|Центр, %|Обучение","Basement|Sub, dB|Harmonics, %|Centre, %|Learn"),"|","")[j-BasementOn];
         if(j==Tabs+7)return tr("Пульс","Pulse");
         if(j>=PulseOn&&j<Count)return StringArray::fromTokens(tr("Пульс|Атака, дБ|Тело, дБ|Хвост, дБ|Обучение","Pulse|Attack, dB|Body, dB|Tail, dB|Learn"),"|","")[j-PulseOn];
         if(j==Delta)return tr("Держи · разница","Hold · Delta");
@@ -34,6 +37,12 @@ class View final:public AudioProcessorEditor,private Timer{
         return StringArray::fromTokens(tr("Баланс|Окно|На пролёте|За стеной|До обрыва|Электричка","Balance|Window|Landing|Next door|Breaking point|First train"),"|","")[v];
     }
     String help(int i,bool detail)const{
+        if(i==BasementOn)return tr("Открыть обработку низа.","Enable low-end processing.");
+        if(i==Small)return detail?tr("Моно с фильтром 150 Гц, 24 дБ/окт. Проверь, слышен ли рисунок. Отпусти перед записью в реальном времени.","Mono with a 150 Hz high-pass at 24 dB/oct. Check the bass rhythm. Release before recording in real time."):tr("Удерживай, чтобы проверить бас без глубокого низа.","Hold to check the bass without deep lows.");
+        if(i==SubDb)return detail?tr("Полка по центру около 90 Гц. При гуле попробуй −1 дБ и сравни атаку бочки.","Mid-channel shelf around 90 Hz. Try -1 dB for boom and check kick impact."):tr("Изменить вес саба.","Change the weight of the sub.");
+        if(i==Translate)return detail?tr("Добавляет фильтрованные гармоники устойчивых нот. Начни с 20% на 808. На аккордах возможна шероховатость.","Adds filtered harmonics on steady bass notes. Try 20% on an 808. Chords can turn rough."):tr("Проявить бас на маленьких динамиках.","Bring bass notes out on small speakers.");
+        if(i==CenterBass)return detail?tr("Ослабляет боковую составляющую ниже 90 Гц. Попробуй 40% на широком басе. Уже исчезнувший в моно звук не восстановится.","Reduces low side energy below 90 Hz. Try 40% on wide bass. It cannot recover a cancelled mono signal."):tr("Собрать низ ближе к центру.","Bring the low end towards the centre.");
+        if(i==BasementLearn)return detail?tr("На роли Бас при сборке учитывает низ, ширину и конкуренцию с бочкой. Выключи перед сборкой, чтобы оставить ручные настройки.","On Bass, Build considers low energy, stereo spread and kick competition. Turn off to keep manual edits."):tr("Подобрать настройки баса при сборке.","Fit bass settings on the next Build.");
         if(i==PulseOn)return tr("Включить обработку огибающей.","Enable envelope shaping.");
         if(i==PulseLearn)return detail?tr("При сборке нужны минимум три удара бочки, ударных или баса. Проверь хвост на слух, затем выключи обучение для ручных правок.","Build needs three clear kick, drum or bass hits. Listen to the decay, then disable Learn to keep manual edits."):tr("Подобрать форму удара при следующей сборке.","Fit the envelope on the next Build.");
         if(i==PulseAttack)return detail?tr("Первые 16 мс с переходом к телу до 38 мс. Начни с +2 дБ на бочке и проверь запас по пикам.","First 16 ms, fading into the body by 38 ms. Try +2 dB on kick and check headroom."):tr("Выделить или смягчить начало удара.","Sharpen or soften the start of a hit.");
@@ -76,15 +85,20 @@ class View final:public AudioProcessorEditor,private Timer{
         return label(i)+tr("  ·  Нажми для выбора.","  ·  Click to select.");
     }
     void timerCallback()override{repaint();}
-    int find(Point<int> pt){for(int i=0;i<=Delta;++i)if(hit[i].contains(pt))return i;return -1;}
+    int find(Point<int> pt){for(int i=0;i<=Small;++i)if(hit[i].contains(pt))return i;return -1;}
     void mouseMove(const MouseEvent&e)override{int i=find(e.getPosition());if(i!=hover){hover=i;entered=Time::getMillisecondCounter();repaint();}}
-    void mouseExit(const MouseEvent&)override{hover=-1;p.monitorRemoved=false;}
+    void mouseExit(const MouseEvent&)override{hover=-1;p.monitorRemoved=false;p.smallSpeaker=false;}
     void mouseDown(const MouseEvent&e)override{
         if(e.mods.isCtrlDown()&&e.mods.isShiftDown()&&e.mods.isLeftButtonDown()&&Box(26,46,140,30).contains(e.getPosition())){
             p.set(Language,1-p.num(Language));hover=-1;msg.clear();repaint();return;
         }
         int i=find(e.getPosition());if(i<0)return;msg.clear();
-        if(i==Delta){
+        if(i==Small){
+            if(p.num(BasementOn)&&p.num(RoleId)>Off&&p.num(RoleId)<Desk&&std::min(p.get(Power),p.get(Limit))>0&&!p.capture.enabled.load()&&!p.audit.load())p.smallSpeaker=true;
+            else msg=tr("Включи «Подвал», подними власть и заверши анализ.","Enable Basement, raise control and finish analysis.");
+            hover=-1;
+        }
+        else if(i==Delta){
             if(!p.num(WhisperOn)||p.num(RoleId)<=Off||p.num(RoleId)>=Desk||std::min(p.get(Power),p.get(Limit))<=0)
                 msg=tr("Включи «Шёпот» и подними власть на дорожке.","Enable Whisper and raise control on an active track.");
             else if(p.capture.enabled.load()||p.audit.load())msg=tr("Заверши анализ.","Finish analysis first.");
@@ -98,7 +112,7 @@ class View final:public AudioProcessorEditor,private Timer{
             msg=result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
                 label(i)+"   /   "+String(result)+tr(" дорожек"," tracks");
             hover=-1;
-        }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn)p.set(i,1-p.get(i));
+        }else if(i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn)p.set(i,1-p.get(i));
         else if(i==RoleId||i==Group||i==Scene||i==Band){
             PopupMenu m;for(int v=0;v<=spec[i].hi;++v)m.addItem(v+1,choice(i,v),true,p.num(i)==v);
             m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(hit[i])),[safe=Component::SafePointer<View>(this),i](int n){if(safe&&n)safe->p.set(i,float(n-1));});
@@ -111,10 +125,10 @@ class View final:public AudioProcessorEditor,private Timer{
             a->convertTo0to1(start)+float(e.getDistanceFromDragStartX()-e.getDistanceFromDragStartY())/(e.mods.isShiftDown()?1200.f:180.f);
         a->setValueNotifyingHost(sat(v));repaint();
     }
-    void mouseUp(const MouseEvent&)override{p.monitorRemoved=false;if(drag>=0)p.state.getParameter(spec[drag].id)->endChangeGesture();drag=-1;}
-    void focusLost(FocusChangeType)override{p.monitorRemoved=false;}
+    void mouseUp(const MouseEvent&)override{p.monitorRemoved=false;p.smallSpeaker=false;if(drag>=0)p.state.getParameter(spec[drag].id)->endChangeGesture();drag=-1;}
+    void focusLost(FocusChangeType)override{p.monitorRemoved=false;p.smallSpeaker=false;}
 public:
-    ~View()override{p.monitorRemoved=false;}
+    ~View()override{p.monitorRemoved=false;p.smallSpeaker=false;}
     View(Node& proc):AudioProcessorEditor(proc),p(proc){setSize(874,600);startTimerHz(12);}
     void showPage(int n){page=n;}
     void paint(Graphics& g)override{
@@ -187,9 +201,9 @@ public:
             txt(String(p.get(i),i==Trim||i>=LoGain?1:0),{x-42,y-12,84,24},16,paper);
             txt(label(i),{x-66,y+r+4,132,21},14,dim);
         };
-        if(!desk)for(int t=0;t<8;++t){
+        if(!desk)for(int t=0;t<9;++t){
             auto caption=label(Tabs+t).upToFirstOccurrenceOf("  /",false,false);
-            button(Tabs+t,{27+103*t,316,99,34},caption,page==t);
+            button(Tabs+t,{27+92*t,316,86,34},caption,page==t);
         }
         if(desk){
             dial(Space,133,417,76);dial(Motion,318,420,64);dial(Seed,495,422,54);

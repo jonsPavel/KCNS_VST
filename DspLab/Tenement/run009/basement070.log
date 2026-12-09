@@ -1,0 +1,30 @@
+BasementTest.cpp
+44100 27.5 F0=27.5048 cents=0.301723 fundamental change=0.000806242 HP150 gain=31.4364
+44100 32.7032 F0=32.7052 cents=0.105681 fundamental change=0.00230554 HP150 gain=30.9438
+44100 41.2034 F0=41.2175 cents=0.591643 fundamental change=0.000824729 HP150 gain=27.287
+44100 55 F0=55.0214 cents=0.67289 fundamental change=0.00340846 HP150 gain=20.5957
+44100 82.4069 F0=82.4625 cents=1.16834 fundamental change=-0.00159564 HP150 gain=8.94685
+44100 110 F0=110.195 cents=3.07288 fundamental change=-0.00191306 HP150 gain=0.215003
+44100 124 F0=124.388 cents=5.40386 fundamental change=0 HP150 gain=0
+48000 27.5 F0=27.5015 cents=0.093416 fundamental change=0.000806256 HP150 gain=31.4367
+48000 32.7032 F0=32.7125 cents=0.491726 fundamental change=0.00230091 HP150 gain=30.9441
+48000 41.2034 F0=41.2119 cents=0.356735 fundamental change=0.000826145 HP150 gain=27.2872
+48000 55 F0=55.0273 cents=0.859765 fundamental change=0.00340672 HP150 gain=20.596
+48000 82.4069 F0=82.5224 cents=2.42428 fundamental change=-0.00161343 HP150 gain=8.94712
+48000 110 F0=110.131 cents=2.06598 fundamental change=-0.00191855 HP150 gain=0.218696
+48000 124 F0=124.403 cents=5.62386 fundamental change=0 HP150 gain=0
+96000 27.5 F0=27.5015 cents=0.093536 fundamental change=0.000806341 HP150 gain=31.4387
+96000 32.7032 F0=32.7125 cents=0.491322 fundamental change=0.00227457 HP150 gain=30.9458
+96000 41.2034 F0=41.2119 cents=0.356735 fundamental change=0.000834169 HP150 gain=27.2888
+96000 55 F0=55.0274 cents=0.860845 fundamental change=0.00339651 HP150 gain=20.5977
+96000 82.4069 F0=82.5224 cents=2.42428 fundamental change=-0.00171119 HP150 gain=8.94883
+96000 110 F0=110.131 cents=2.06334 fundamental change=-0.00185665 HP150 gain=0.218869
+96000 124 F0=124.404 cents=5.62492 fundamental change=0 HP150 gain=0
+192000 27.5 F0=27.5015 cents=0.0936561 fundamental change=0.000806283 HP150 gain=31.4395
+192000 32.7032 F0=32.7125 cents=0.491121 fundamental change=0.00226135 HP150 gain=30.9466
+192000 41.2034 F0=41.2119 cents=0.356735 fundamental change=0.000838077 HP150 gain=27.2894
+192000 55 F0=55.0274 cents=0.861325 fundamental change=0.00339131 HP150 gain=20.5984
+192000 82.4069 F0=82.5224 cents=2.42444 fundamental change=-0.00176027 HP150 gain=8.94952
+192000 110 F0=110.131 cents=2.06214 fundamental change=-0.00182568 HP150 gain=0.218962
+192000 124 F0=124.404 cents=5.62535 fundamental change=0 HP150 gain=0
+PASS pitch, high pass, noise, silence, mono, zero amount, neutral, learning

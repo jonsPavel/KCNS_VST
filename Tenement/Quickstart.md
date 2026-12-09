@@ -1,4 +1,4 @@
-# KillingCNS · Tenement 0.6.0
+# KillingCNS · Tenement 0.7.0
 
 Windows x64 VST3 effect · Test build
 
@@ -9,6 +9,12 @@ Windows x64 VST3 effect · Test build
 3. Add one Desk before mastering. Select Balance and try 35–40% control. Press Listen, play a busy 10–60 second section without looping, stop and press Build. The host must supply transport time. Build updates level, pan, the learned reduction curve, Glass and Courtyard. Blade stays under manual control.
 4. Replay the same section. Use Send after changing a scene or control on the Desk. Compare toggles the two latest track states without loudness matching. Send 0% for the original signal after smoothing. Limit caps an individual track. Rebuild after moving parts.
 5. Press Check, replay the same passage, stop and press Result. Open Ear on the lead or kick to compare the estimate and the measured input/output competition. A lower number means less overlap under this model. Listen for missing body or unnatural gaps before accepting the change.
+
+## Basement / Bass harmonics
+
+On the Bass track enable Basement and raise Plugin control. Leave Sub at 0 dB and Centre at 0%. Try Harmonics at 30–55%. Hold the 150 Hz button to hear the processed track in high-passed mono. Compare with Harmonics at zero. Release before recording. Other tracks still play full range. The display shows estimated input partials and the relative mono level above the cutoff before and after processing.
+
+Check the full mix again. Sub adjusts the low centre level. Centre narrows low frequencies. Learn on Bass lets Listen and Build set all three controls. Disable Learn to retain manual edits. The detector needs about 140 ms to start. Short notes, slides and chords can give unreliable pitch readings. Use this on a separate bass track and check peaks before mastering.
 
 ## Pulse / Transient shaper
 

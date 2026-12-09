@@ -5,6 +5,7 @@
 #include "Blade.h"
 #include "Whisper.h"
 #include "Pulse.h"
+#include "Basement.h"
 #include "Meter.h"
 #include "Optimizer.h"
 using namespace juce;
@@ -13,7 +14,8 @@ enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Ba
     EqOn,LoGain,MidGain,HiGain,CompOn,Thresh,Ratio,FieldOn,Spread,
     BladeOn,BladeKey,BladeLow,BladeMid,BladeHigh,DepthLow,DepthMid,DepthHigh,
     WhisperOn,WhisperThreshold,WhisperRange,WhisperGuard,WhisperLearn,
-    PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,Count};
+    PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,
+    BasementOn,SubDb,Translate,CenterBass,BasementLearn,Count};
 struct Spec{const char* id;const char* name;float lo,hi,step,initial;};
 static constexpr Spec spec[]={
 {"role","Role",0,10,1,0},{"group","Room",0,32,1,0},{"power","Authority",0,100,.1f,0},
@@ -34,7 +36,10 @@ static constexpr Spec spec[]={
 {"whisper_learn","Whisper learn on build",0,1,1,0},
 {"pulse","Pulse enabled",0,1,1,0},{"pulse_attack","Pulse attack",-9,6,.1f,0},
 {"pulse_body","Pulse body",-9,6,.1f,0},{"pulse_tail","Pulse tail",-12,6,.1f,0},
-{"pulse_learn","Pulse learn on build",0,1,1,0}};
+{"pulse_learn","Pulse learn on build",0,1,1,0},
+{"basement","Basement enabled",0,1,1,0},{"sub_db","Basement sub dB",-6,3,.1f,0},
+{"translate","Basement harmonics",0,100,.1f,0},{"center_bass","Basement centre",0,100,.1f,0},
+{"basement_learn","Basement learn on build",0,1,1,0}};
 static_assert(std::size(spec)==Count);
 using State=AudioProcessorValueTreeState;
 static State::ParameterLayout layout(){
@@ -53,6 +58,9 @@ struct Node:AudioProcessor {
     Blade blade;
     Whisper whisper;
     Pulse pulse;
+    Basement basement;
+    std::atomic<bool> smallSpeaker{false};
+    std::array<std::atomic<float>,11> bassReadout{};
     std::array<std::atomic<uint32_t>,240> pulseTrace{};
     std::atomic<unsigned> pulseEnd{0};
     std::atomic<int> pulseHits{-1};
@@ -60,6 +68,8 @@ struct Node:AudioProcessor {
     float beforeMax=0,afterMax=0;
     PulseConfig pulseConfig()const{return {bool(num(PulseOn)),get(PulseAttack),get(PulseBody),get(PulseTail)};}
     void resetPulse(){
+        smallSpeaker=false;basement.clear();
+        for(auto& v:bassReadout)v=0;
         pulse.reset();beforeMax=afterMax=0;pulseCount=0;pulseEnd=0;
         for(auto& v:pulseTrace)v=0;
     }
@@ -124,7 +134,13 @@ struct Node:AudioProcessor {
         monitorRemoved=false;whisper.reset();historyPeak=0;historyCount=0;historyEnd=0;
         for(auto& v:reductionHistory)v=0;
     }
-    void prepareToPlay(double fs,int)override{engine.prepare(fs);modules.prepare(fs);blade.prepare(fs);whisper.prepare(fs);pulse.prepare(fs);resetPulse();historyHop=std::max(1,int(std::round(.01*fs)));clearWhisper();capture.ear.prepare(fs);rendered.ear.prepare(fs);bus.prepare(fs);wasMetering=false;rate=float(fs);clock=0;}
+    void prepareToPlay(double fs,int)override{
+        engine.prepare(fs);modules.prepare(fs);blade.prepare(fs);whisper.prepare(fs);
+        pulse.prepare(fs);basement.prepare(fs);resetPulse();
+        historyHop=std::max(1,int(std::round(.01*fs)));clearWhisper();
+        capture.ear.prepare(fs);rendered.ear.prepare(fs);bus.prepare(fs);
+        wasMetering=false;rate=float(fs);clock=0;
+    }
     void reset()override{engine.clear();modules.reset();blade.reset();clearWhisper();resetPulse();wasMetering=false;clock=0;}
     void releaseResources()override{}
     void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{
@@ -145,6 +161,9 @@ struct Node:AudioProcessor {
         }
         auto chain=rack();
         auto pc=pulseConfig();
+        if(have&&clock!=expected&&!basement.idle)basement.clear();
+        bool allowSpeaker=!isNonRealtime()&&!checking&&!collecting;
+        if(!allowSpeaker)basement.blend=0;
         if(have&&clock!=expected&&!pulse.idle)pulse.reset();
         BladeSettings bs;bs.on=num(BladeOn);bs.external=num(BladeKey);
         WhisperConfig ws{bool(num(WhisperOn)),get(WhisperThreshold),get(WhisperRange),.01f*get(WhisperGuard)};
@@ -156,6 +175,9 @@ struct Node:AudioProcessor {
         if(metering&&(!wasMetering||clock!=expected))bus.reset();
         wasMetering=metering;
         s.amount=(s.role>Off&&s.role<Desk)?std::min(get(Power),get(Limit))*.01f:0;
+        BasementConfig bc{bool(num(BasementOn))&&s.role>Off&&s.role<Desk,
+            std::pow(10.f,.05f*s.amount*get(SubDb))-1,.01f*get(Translate),.01f*get(CenterBass)};
+        bool audition=allowSpeaker&&smallSpeaker.load()&&bc.on&&s.amount>0;
         s.trim=get(Trim);s.pan=.01f*get(Pan);s.band=num(Band);s.cut=get(Cut)*.01f;
         s.space=get(Space)*.01f;s.motion=get(Motion)*.01f;s.key=get(Key)*.008f;
         float gain=std::pow(10.f,s.trim*s.amount*.05f);
@@ -194,6 +216,7 @@ struct Node:AudioProcessor {
             engine.process(a,b,key,s,curve,gain,capture,running&&collecting?tick:-1,sub&3,pulse.scale);
             modules.process(a,b,s.amount,chain);
             blade.process(a,b,kl,kr,nk>0,s.amount,bs);
+            if(bc.on||!basement.idle)basement.process(a,b,s.amount,bc,audition);
             if(ws.on||!whisper.idle)whisper.process(a,b,s.amount,ws,preview);
             if(ws.on||historyCount){
                 historyPeak=std::max(historyPeak,whisper.cut);
@@ -224,6 +247,11 @@ struct Node:AudioProcessor {
             out=std::max(out,std::max(std::abs(a),std::abs(b)));
         }
         meter.store(in);post.store(out);
+        if(bc.on||!basement.idle){
+            auto& z=basement;
+            float values[]={z.f0,z.certainty,z.full,z.before,z.after,z.gate,z.harm[0],z.harm[1],z.harm[2],z.harm[3],z.harm[4]};
+            for(int j=0;j<11;j++)bassReadout[j].store(values[j],std::memory_order_relaxed);
+        }
         for(int k=0;k<3;k++)attenuation[k].store(blade.bands[k].cut,std::memory_order_relaxed);
         reduction.store(modules.gr);detector.store(modules.detectorDb);correlation.store(modules.correlation);
     }
@@ -231,7 +259,7 @@ struct Node:AudioProcessor {
         auto tree=state.copyState();MemoryOutputStream os;
         for(auto& x:timeline)os.writeInt64(x.load());
         tree.setProperty("curve",os.getMemoryBlock().toBase64Encoding(),nullptr);
-        tree.setProperty("version",6,nullptr);
+        tree.setProperty("version",7,nullptr);
         tree.setProperty("riskIn",riskIn.load(),nullptr);tree.setProperty("riskOut",riskOut.load(),nullptr);
         for(int i=0;i<16;++i)tree.setProperty(Identifier("ear"+String(i)),spectrum[i].load(),nullptr);
         if(auto xml=tree.createXml())copyXmlToBinary(*xml,dst);
@@ -242,7 +270,8 @@ struct Node:AudioProcessor {
             if(!b.fromBase64Encoding(tree["curve"].toString())||b.getSize()!=N*8)return;
             MemoryInputStream is(b,false);
             int version=int(tree.getProperty("version",1));
-            if(version>6)return;
+            if(version>7)return;
+            smallSpeaker=false;
             pulseHits=-1;
             monitorRemoved=false;
             for(auto& x:timeline){
@@ -265,6 +294,10 @@ struct Node:AudioProcessor {
         }
     }
     void apply(const Plan& p,const Stats& stats){
+        if(num(BasementOn)&&num(BasementLearn)){
+            auto z=Basement::learn(stats,p);
+            if(z.valid){set(SubDb,z.subDb);set(Translate,z.colour);set(CenterBass,z.mono);}
+        }
         pulseHits=-1;
         if(num(PulseOn)&&num(PulseLearn)){
             auto cfg=pulseConfig();

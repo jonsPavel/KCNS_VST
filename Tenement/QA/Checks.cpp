@@ -39,20 +39,25 @@ int main(){
         auto tmp=make(Off,0);tmp->setStateInformation(prefs.getData(),int(prefs.getSize()));
         CHECK(tmp->num(Language)==0)
         click(83,59,both);CHECK(bed->num(Language)==1)
-        click(585,330,0);click(510,386,0);CHECK(bed->num(BladeOn)==1)
+        click(524,330,0);click(510,386,0);CHECK(bed->num(BladeOn)==1)
         click(710,386,0);CHECK(bed->num(BladeKey)==1)
         click(710,386,0);click(510,386,0);CHECK(!bed->num(BladeKey)&&!bed->num(BladeOn))
-        click(790,330,0);click(510,386,0);click(630,386,0);
+        click(708,330,0);click(510,386,0);click(630,386,0);
         CHECK(bed->num(PulseOn)&&bed->num(PulseLearn))
         click(510,386,0);click(630,386,0);
-        click(680,330,0);click(510,386,0);click(630,386,0);
+        click(615,330,0);click(510,386,0);click(630,386,0);
         CHECK(bed->num(WhisperOn)&&bed->num(WhisperLearn))
         bed->set(Power,80);
         Point<float> pos(762,383);auto now=Time::getCurrentTime();
         MouseEvent down(Desktop::getInstance().getMainMouseSource(),pos,ModifierKeys(ModifierKeys::leftButtonModifier),1,0,0,0,0,ui.get(),ui.get(),now,pos,now,1,false);
         ui->mouseDown(down);CHECK(bed->monitorRemoved.load())
         ui->mouseUp(down);CHECK(!bed->monitorRemoved.load())
-        ui->mouseDown(down);ui.reset();CHECK(!bed->monitorRemoved.load())
+        click(797,330,0);click(510,386,0);click(630,386,0);
+        CHECK(bed->num(BasementOn)&&bed->num(BasementLearn))
+        ui->mouseDown(down);CHECK(bed->smallSpeaker.load())
+        ui->mouseUp(down);CHECK(!bed->smallSpeaker.load())
+        ui->mouseDown(down);ui.reset();CHECK(!bed->smallSpeaker.load())
+        bed->set(BasementOn,0);bed->set(BasementLearn,0);
         bed->set(Power,0);bed->set(WhisperOn,0);bed->set(WhisperLearn,0);
         std::cout<<"PASS display gesture, state recall and DEQ controls"<<std::endl;
     }
@@ -117,6 +122,7 @@ int main(){
     shot(*bed,"blade.png",5);
     bed->set(WhisperOn,1);bed->set(WhisperRange,7);
     bed->set(PulseOn,1);bed->set(PulseAttack,3);bed->set(PulseTail,-4);
+    bed->set(BasementOn,1);bed->set(Translate,32);bed->set(SubDb,-1);
     MemoryBlock b;bed->getStateInformation(b);
     auto restored=make(Off,0);restored->setStateInformation(b.getData(),int(b.getSize()));
     CHECK(restored->timeline[3].load()==bed->timeline[3].load())
@@ -124,6 +130,7 @@ int main(){
     CHECK(restored->num(BladeOn)==1&&restored->num(DepthMid)==6)
     CHECK(restored->num(WhisperOn)==1&&restored->num(WhisperRange)==7)
     CHECK(restored->num(PulseOn)&&restored->num(PulseAttack)==3&&restored->num(PulseTail)==-4)
+    CHECK(restored->num(BasementOn)&&restored->num(Translate)==32&&restored->num(SubDb)==-1)
     restored->set(Group,0);restored->reset();bed->reset();
     double diff=0;
     for(int k=0;k<750;k++){
@@ -206,6 +213,7 @@ int main(){
     }
     {
         auto hit=make(Kick,29),bassNote=make(Bass,29),panel=make(Desk,29);
+        bassNote->set(BasementOn,1);bassNote->set(BasementLearn,1);
         panel->set(Power,100);
         for(auto* n:{hit.get(),bassNote.get()}){
             n->set(PulseOn,1);n->set(PulseLearn,1);n->set(PulseTail,-9);
@@ -229,6 +237,20 @@ int main(){
             CHECK(n->pulseHits.load()>=6)
         }
         CHECK(bassNote->get(PulseTail)==0&&hit->get(PulseTail)>-3)
+        std::cout<<"Basement learned Sub="<<bassNote->get(SubDb)<<" harmonics="<<bassNote->get(Translate)<<" centre="<<bassNote->get(CenterBass)<<std::endl;
+        CHECK(bassNote->get(Translate)>5&&bassNote->get(SubDb)<=0)
+        bassNote->reset();
+        for(int k=0;k<375;k++){
+            clk.t=k*128;
+            for(int i=0;i<128;i++){
+                double t=(clk.t+i)*Blade::pi*2*41.2034/48000;
+                float v=.28*std::sin(t)+.041*std::sin(2*t)+.018*std::sin(3*t);
+                for(int c=0;c<2;c++)buf.setSample(c,i,v);
+            }
+            bassNote->processBlock(buf,midi);
+        }
+        CHECK(std::abs(bassNote->bassReadout[0].load()-41.2034)<.5)
+        shot(*bassNote,"basement.png",8);
         hit->set(PulseLearn,0);hit->set(PulseAttack,4);hit->set(PulseBody,-1.5);hit->set(PulseTail,-6);
         hit->reset();
         for(int block=0;block<900;block++){
@@ -247,6 +269,7 @@ int main(){
     for(int mode:{0,1,2})for(int size:{64,128,512}){
         for(auto& n:nodes){
             n->set(EqOn,1);n->set(CompOn,1);n->set(FieldOn,1);n->set(BladeOn,1);n->set(WhisperOn,1);n->set(PulseOn,1);n->set(PulseBody,-.5f);n->set(MidGain,-1.5f);n->set(Spread,135);
+            n->set(BasementOn,1);n->set(Translate,50);
             n->audit=mode==2;
             if(mode)n->capture.arm();
             if(mode==2)n->rendered.arm();

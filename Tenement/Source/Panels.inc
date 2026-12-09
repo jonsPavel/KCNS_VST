@@ -5,7 +5,7 @@ auto line=[&](float x,float y,float xx,float yy,float alpha=.18f){
     g.setColour(dim.withAlpha(alpha));g.drawLine(x,y,xx,yy,1.f);};
 const int x0=38,y0=380,gw=405,gh=130;
 g.setColour(Colours::black.withAlpha(.2f));g.fillRoundedRectangle(26,367,430,171,6);
-if(page!=3){
+if(page!=3&&page!=8){
     for(int i=0;i<5;i++)line(x0,y0+i*gh*.25f,x0+gw,y0+i*gh*.25f);
     for(int i=0;i<=6;i++)line(x0+gw*i/6.f,y0,x0+gw*i/6.f,y0+gh);
 }
@@ -63,6 +63,25 @@ if(page==1 || page==2){
     txt(String(rho,2),{662,439,180,37},25,rho<0?amber:light);
     line(669,492,831,492,.6f);g.setColour(amber);g.fillEllipse(746+79*rho,488,8,8);
     txt("-1          0          +1",{665,498,172,20},14,dim);
+}else if(page==8){
+    bool on=p.num(BasementOn);
+    button(BasementOn,{475,369,100,30},on?tr("Включён","Enabled"):tr("Обход","Bypass"),on);
+    button(BasementLearn,{583,369,108,30},label(BasementLearn),p.num(BasementLearn));
+    button(Small,{699,369,148,30},label(Small),p.smallSpeaker.load());
+    dial(SubDb,532,455,70);dial(Translate,664,455,78);dial(CenterBass,794,457,55);
+    float v[11]{};if(on)for(int i=0;i<11;i++)v[i]=p.bassReadout[i].load();
+    txt(v[0]>0?String(v[0],1)+" Hz":tr("Нет тона","No pitch"),{36,376,159,36},25,paper);
+    txt(v[0]>0?tr("Периодичность   ","Periodicity   ")+String(int(v[1]*100))+" %":"--",{201,377,238,30},15,dim);
+    float mx=1.e-6f;for(int i=6;i<11;i++)mx=std::max(mx,v[i]);
+    for(int i=0;i<5;i++){
+        int x=51+78*i;float h=72*sat(1.f+std::log10(std::max(1.e-6f,v[i+6]/mx))/2.4f);
+        g.setColour(dim.withAlpha(.12f));g.fillRect(x,419,64,72);
+        g.setColour(i?light:amber);g.fillRect(float(x),491-h,64.f,h);
+        txt(i?String("H")+String(i+1):String("F0"),{x,491,64,21},14,dim);
+    }
+    txt(tr("Гармоники на входе","Input harmonics"),{47,510,386,25},14,dim);
+    auto ratio=[&](float x){return v[2]>1.e-9f?String(10*std::log10(std::max(1.e-9f,x/v[2])),1):String("--");};
+    txt(String("150 Hz    ")+ratio(v[3])+String::fromUTF8("  →  ")+ratio(v[4])+" dB",{468,511,383,26},16,amber);
 }else if(page==7){
     bool enabled=p.num(PulseOn);
     button(PulseOn,{475,369,100,30},enabled?tr("Включён","Enabled"):tr("Обход","Bypass"),enabled);

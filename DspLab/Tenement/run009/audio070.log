@@ -1,0 +1,3 @@
+block delta 0.0 sub dB -0.003406851549354406 full dB 0.08705957677278969 HP150 dB 13.563315690830686
+shared monitor boost dB 15.860822240084623
+PASS 32 s A/B, same input and gain inside each pair
