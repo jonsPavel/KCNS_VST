@@ -10,7 +10,7 @@
 #include "Timbre.h"
 #include "Meter.h"
 #include "Optimizer.h"
-#include "Review.h"
+#include "Forecast.h"
 #include "Sections.h"
 #include "TimelineState.h"
 #include "Structure.h"
@@ -22,7 +22,7 @@ enum Index{RoleId,Group,Power,Limit,Scene,Then,Seed,Space,Motion,Key,Trim,Pan,Ba
     WhisperOn,WhisperThreshold,WhisperRange,WhisperGuard,WhisperLearn,
     PulseOn,PulseAttack,PulseBody,PulseTail,PulseLearn,
     BasementOn,SubDb,Translate,CenterBass,BasementLearn,Early,RoomGuard,RoomKey,YardLearn,QuickBass,RelayOn,Gate0,Gate1,Gate2,Gate3,Gate4,Gate5,
-    RelDepth0,RelDepth1,RelDepth2,RelDepth3,RelDepth4,RelDepth5,RelRange0,RelRange1,RelRange2,RelRange3,RelRange4,RelRange5,RelAttack0,RelAttack1,RelAttack2,RelAttack3,RelAttack4,RelAttack5,RelRelease0,RelRelease1,RelRelease2,RelRelease3,RelRelease4,RelRelease5,VocalAuto,VocalMatch,EnsembleOn,Count};
+    RelDepth0,RelDepth1,RelDepth2,RelDepth3,RelDepth4,RelDepth5,RelRange0,RelRange1,RelRange2,RelRange3,RelRange4,RelRange5,RelAttack0,RelAttack1,RelAttack2,RelAttack3,RelAttack4,RelAttack5,RelRelease0,RelRelease1,RelRelease2,RelRelease3,RelRelease4,RelRelease5,VocalAuto,VocalMatch,EnsembleOn,PhrasesOn,PhraseLocal,Count};
 struct Spec{const char* id;const char* name;float lo,hi,step,initial;};
 static constexpr Spec spec[]={
 {"role","Role",0,10,1,0},{"group","Room",0,32,1,0},{"power","Authority",0,100,.1f,0},
@@ -80,7 +80,9 @@ static constexpr Spec spec[]={
 {"relay_release5","Relay 6 Release",1,500,1,9},
 {"vocal_auto","Vocal trial on Listen",0,1,1,0},
 {"vocal_match","Breath makeup dB",0,1.5f,.01f,0},
-{"ensemble","Ensemble on Build",0,1,1,0}};
+{"ensemble","Ensemble on Build",0,1,1,0},
+{"phrases","Phrases on Build",0,1,1,0},
+{"phrase_local","Track phrase return",0,1,1,1}};
 static_assert(std::size(spec)==Count);
 using State=AudioProcessorValueTreeState;
 static State::ParameterLayout layout(){
@@ -99,6 +101,7 @@ struct Node:AudioProcessor {
     Blade blade;
     Whisper whisper;
     vocal::Probe vocalProbe;
+    std::atomic<bool> earlyWhisper{false};
     vocal::Match vocalGain;
     std::atomic<int> trialPass{0},trialRole{Off},lastVocal{-1};
     std::atomic<float> trialContrast{0},trialFocus{0};
@@ -125,6 +128,8 @@ struct Node:AudioProcessor {
     float historyPeak=0;
     std::array<std::atomic<float>,3> attenuation{};
     BusMeter bus;
+    BusCapture busCapture;
+    RangeCapture rangeCapture;
     bool wasMetering=false;
     std::atomic<float> roomDrop{0};
     std::atomic<float> reduction{0},detector{-120},correlation{0},rate{48000};
@@ -148,7 +153,9 @@ struct Node:AudioProcessor {
     float postFilters[2][5]{};
     std::array<std::atomic<int64_t>,N> timeline{};
     std::array<std::atomic<uint64_t>,N> voiceLane{};
+    std::array<std::atomic<uint64_t>,N> phraseLane{};
     std::array<RelaySlot,N> relayLane{};
+    std::atomic<float> phraseMeter{0};
     std::atomic<float> relayMeter[B]{};
     std::atomic<int> relayDriver[B]{};
     std::atomic<bool> hearRelay{false},relayLive{false};
@@ -176,7 +183,7 @@ struct Node:AudioProcessor {
             auto x=get(j);uint32_t bits=0;std::memcpy(&bits,&x,sizeof(bits));
             h=(h^bits)*1099511628211ULL;
         }
-        return h^stateGeneration.load();
+        return h^stateGeneration.load()^(earlyWhisper.load()?0x100000000ULL:0ULL);
     }
     inline static std::atomic<int> next{0};
     int number=++next;
@@ -222,7 +229,7 @@ struct Node:AudioProcessor {
         capture.ear.prepare(fs);rendered.ear.prepare(fs);bus.prepare(fs);
         wasMetering=false;rate=float(fs);clock=0;
     }
-    void reset()override{engine.clear();modules.reset();blade.reset();clearWhisper();resetPulse();wasMetering=false;clock=0;}
+    void reset()override{phraseMeter=0;engine.clear();modules.reset();blade.reset();clearWhisper();resetPulse();wasMetering=false;clock=0;}
     void releaseResources()override{}
     unsigned relayMask()const{
         unsigned mask=0;
@@ -247,6 +254,8 @@ struct Node:AudioProcessor {
         const bool testing=collecting&&generation>0&&trialPass.load()==generation;
         if(testing&&vocalProbe.pass.load()!=generation)vocalProbe.begin(engine.sr,generation);
         const bool checking=audit.load();
+        const bool measureRange=checking&&collecting&&running&&have;
+        if(measureRange)rangeCapture.begin(generation,clock);
         if(checking&&running&&checkSettings.load()!=signature())automationChanged=true;
         if(checking && rendered.seen.load()!=rendered.request.load()){
             rendered.begin();
@@ -267,12 +276,18 @@ struct Node:AudioProcessor {
         if(have&&clock!=expected&&!pulse.idle)pulse.reset();
         BladeSettings bs;bs.on=num(BladeOn);bs.external=num(BladeKey);
         WhisperConfig ws{bool(num(WhisperOn)),get(WhisperThreshold),get(WhisperRange),.01f*get(WhisperGuard)};
+        const bool deEssFirst=earlyWhisper.load()&&vocal::eligible(num(RoleId));
         const bool preview=monitorRemoved.load()&&!isNonRealtime()&&!checking&&!collecting;
         if(isNonRealtime()||checking||collecting)whisper.mix=0;
         for(int k=0;k<3;k++){bs.threshold[k]=get(BladeLow+k);bs.range[k]=get(DepthLow+k);}
         Settings s;s.role=num(RoleId);s.scene=num(Scene);s.seed=num(Seed);s.then=num(Then)!=0;
         bool metering=(s.role==Desk||s.role==Watch)&&(!have||running);
-        if(metering&&(!wasMetering||clock!=expected))bus.reset();
+        const unsigned busToken=s.role==Desk&&have&&running?busCapture.request.load():0;
+        const bool freshBus=busToken&&busCapture.begin(busToken,clock,int(std::round(engine.sr)),getMainBusNumOutputChannels());
+        if(metering&&(freshBus||!wasMetering||clock!=expected)){
+            if(busToken&&!freshBus)busCapture.broken=true;
+            bus.reset();
+        }
         wasMetering=metering;
         s.amount=(s.role>Off&&s.role<Desk)?std::min(get(Power),get(Limit))*.01f:0;
         BasementConfig bc{bool(num(BasementOn))&&s.role>Off&&s.role<Desk,
@@ -299,7 +314,9 @@ struct Node:AudioProcessor {
         const int fromTick=previewCut?auditionStart.load():0,toTick=previewCut?auditionEnd.load():0;
         const int trialExtra=previewCut?int(auditionCut.load()):0;
         bool used=false;
-        float gain=std::pow(10.f,s.trim*s.amount*.05f);
+        const float baseGain=std::pow(10.f,s.trim*s.amount*.05f);
+        float gain=baseGain,phraseDb=0;int lastPhraseTick=-2;
+        const bool followPhrase=s.trim<0&&s.amount>0&&phrase::eligible(s.role)&&num(PhraseLocal);
         bool stereo=getMainBusNumOutputChannels()==2;
         auto* l=buf.getWritePointer(0);auto* r=stereo?buf.getWritePointer(1):nullptr;
         auto aux=getBusBuffer(buf,true,1);
@@ -315,6 +332,12 @@ struct Node:AudioProcessor {
             if(sub!=old){
                 old=sub;curve=0;s.voice={};s.splitYield=false;row={};
                 s.cut=baseCut;
+                if(followPhrase&&tick!=lastPhraseTick){
+                    lastPhraseTick=tick;
+                    float db=have&&tick>=0?phrase::read(phraseLane[tick%N].load(std::memory_order_relaxed),tick,s.role,s.trim):0;
+                    phraseDb=db*s.amount;
+                    gain=db>0?std::pow(10.f,(s.trim+db)*s.amount*.05f):baseGain;
+                }
                 if(have&&tick>=0){
                     auto z=timeline[tick%N].load(std::memory_order_relaxed);
                     row=relayLane[tick%N].load();
@@ -334,7 +357,10 @@ struct Node:AudioProcessor {
             }
             float kl=nk?valid(aux.getSample(0,i)):0.f,kr=nk>1?valid(aux.getSample(1,i)):kl;
             float key=std::max(std::abs(kl),std::abs(kr));
-            if(metering)bus.push(a,b,stereo);
+            if(metering){
+                bus.push(a,b,stereo);
+                if(busToken)busCapture.observe(bus);
+            }
             if(pc.on||!pulse.idle){
                 float pl=a,pr=b;pulse.process(pl,pr,s.amount,pc);
                 beforeMax=std::max({beforeMax,std::abs(a),std::abs(b)});
@@ -349,10 +375,21 @@ struct Node:AudioProcessor {
             const bool inspect=checking&&running&&collecting&&tick>=0&&rendered.count.load(std::memory_order_relaxed)<N;
             engine.process(a,b,key,s,curve,gain,capture,running&&collecting?tick:-1,sub&3,pulse.scale,
                            inspect?highPower(a,b,0):0.f);
+            // Audition is blended after the rack so the compressor always
+            // sees the same signal when the user holds Delta.
+            float diffL=0,diffR=0;
+            if(deEssFirst&&(ws.on||!whisper.idle)){
+                diffL=a;diffR=b;
+                whisper.process(a,b,s.amount,ws,preview,true);
+                diffL-=a;diffR-=b;
+            }
             modules.process(a,b,s.amount,chain);
             blade.process(a,b,kl,kr,nk>0,s.amount,bs);
             if(bc.on||!basement.idle)basement.process(a,b,s.amount,bc,audition);
-            if(ws.on||!whisper.idle)whisper.process(a,b,s.amount,ws,preview);
+            if(!deEssFirst&&(ws.on||!whisper.idle))whisper.process(a,b,s.amount,ws,preview);
+            if(deEssFirst&&whisper.mix>0){
+                a+=whisper.mix*(diffL-a);b+=whisper.mix*(diffR-b);
+            }
             vocalGain.process(a,b,engine.pole);
             if(ws.on||historyCount){
                 historyPeak=std::max(historyPeak,whisper.cut);
@@ -386,6 +423,9 @@ struct Node:AudioProcessor {
             if(r){l[i]=a;r[i]=b;}else l[i]=.5f*(a+b);
             out=std::max(out,std::max(std::abs(a),std::abs(b)));
         }
+        if(measureRange)rangeCapture.finish(generation,clock);
+        if(busToken)busCapture.publish(busToken,clock,bus.high,bus.totalStereo+bus.stereo,bus.totalMono+bus.mono);
+        phraseMeter.store(phraseDb,std::memory_order_relaxed);
         relayLive=s.splitYield;
         for(int k=0;k<B;k++){
             relayMeter[k]=engine.cut[k];
@@ -415,6 +455,7 @@ struct Node:AudioProcessor {
             tree.setProperty(id,stream.getMemoryBlock().toBase64Encoding(),nullptr);
         };
         saveLane("curve",timeline,true);
+        saveLane("phrasesLane",phraseLane,false);
         saveLane("voiceLane",voiceLane,false);
         saveLane("sections",sections.entries,false);
         MemoryOutputStream independent;
@@ -427,7 +468,8 @@ struct Node:AudioProcessor {
             for(int k=0;k<3;k++)independent.writeInt64(int64_t(f.word(k)));
         }
         if(hasRelay)tree.setProperty("relayData",independent.getMemoryBlock().toBase64Encoding(),nullptr);
-        tree.setProperty("version",11,nullptr);
+        tree.setProperty("version",12,nullptr);
+        if(earlyWhisper.load())tree.setProperty("earlyWhisper",1,nullptr);
         tree.setProperty("riskIn",riskIn.load(),nullptr);tree.setProperty("riskOut",riskOut.load(),nullptr);
         for(int i=0;i<16;++i)tree.setProperty(Identifier("ear"+String(i)),spectrum[i].load(),nullptr);
         if(auto xml=tree.createXml())copyXmlToBinary(*xml,dst);
@@ -436,9 +478,9 @@ struct Node:AudioProcessor {
         if(auto xml=getXmlFromBinary(bytes,size))if(xml->hasTagName("Tenement")){
             auto tree=ValueTree::fromXml(*xml);
             int version=int(tree.getProperty("version",1));
-            if(version<1||version>11)return;
+            if(version<1||version>12)return;
             using Kind=timelineState::Kind;
-            std::vector<uint64_t> curve(N),layers(N),local(N);
+            std::vector<uint64_t> curve(N),layers(N),local(N),phrases(N);
             auto loadLane=[&](Identifier id,std::vector<uint64_t>& out,Kind kind){
                 MemoryBlock bytes;
                 if(!bytes.fromBase64Encoding(tree[id].toString())||!timelineState::length(bytes.getSize(),version))return false;
@@ -448,10 +490,11 @@ struct Node:AudioProcessor {
                 return true;
             };
             if(!loadLane("curve",curve,Kind::Curve))return;
-            if((version==9||(version==11&&tree.hasProperty("voiceLane")))&&!loadLane("voiceLane",layers,Kind::Voice))return;
+            if((version==9||(version>=11&&tree.hasProperty("voiceLane")))&&!loadLane("voiceLane",layers,Kind::Voice))return;
             if((version==8||(version>=9&&tree.hasProperty("sections")))&&!loadLane("sections",local,Kind::Section))return;
+            if(version>=12&&tree.hasProperty("phrasesLane")&&!loadLane("phrasesLane",phrases,Kind::Phrase))return;
             std::vector<RelayFrame> saved(N);
-            if(version==10||(version==11&&tree.hasProperty("relayData"))){
+            if(version==10||(version>=11&&tree.hasProperty("relayData"))){
                 MemoryBlock blob;
                 if(!blob.fromBase64Encoding(tree["relayData"].toString())||
                     !blob.getSize()||blob.getSize()>32*(version==10?LegacyFrames:N)||blob.getSize()%32)return;
@@ -465,6 +508,11 @@ struct Node:AudioProcessor {
                     saved[slot]=f;
                 }
             }
+            earlyWhisper=int(tree.getProperty("earlyWhisper",0))==1;
+            tree.removeProperty("earlyWhisper",nullptr);
+            phraseMeter=0;
+            tree.removeProperty("phrasesLane",nullptr);
+            for(int i=0;i<N;i++)phraseLane[i]=phrases[i];
             tree.removeProperty("relayData",nullptr);
             for(int i=0;i<N;i++)relayLane[i].store(saved[i]);
             hearRelay=false;lastVocal=-1;trialPass=0;
@@ -515,9 +563,11 @@ struct Node:AudioProcessor {
                     if(c.comp){set(Thresh,c.threshold);set(Ratio,c.ratio);}
                     if(w.on){set(WhisperThreshold,w.threshold);set(WhisperRange,w.range);set(WhisperGuard,w.guard*100);}
                     set(CompOn,c.comp?1.f:0.f);set(WhisperOn,w.on?1.f:0.f);
+                    bool moved=earlyWhisper.exchange(vocal::whisperFirst(id))!=vocal::whisperFirst(id);
                     set(VocalMatch,decision.makeup);
                     trialContrast=decision.contrast[id];trialFocus=decision.focus[id];
                     lastVocal=id;
+                    if(moved)updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
                 }
             }
         }else if(num(WhisperOn)&&num(WhisperLearn)&&stats.amount>0)
@@ -540,6 +590,12 @@ struct Node:AudioProcessor {
         sections.clear();++stateGeneration;
         for(auto& x:timeline)x.store(0);
         for(auto& x:voiceLane)x.store(0);
+        phraseMeter=0;
+        for(auto& x:phraseLane)x.store(0);
+        for(int i=0;i<int(p.phrase.size());++i){
+            int t=stats.f[i].time;
+            phraseLane[t%N].store(phrase::encode(t,stats.role,p.phrase[i]));
+        }
         for(auto& x:relayLane)x.store({});
         for(int i=0;i<p.count;++i){
             int slot=p.tick[i]%N;
@@ -558,15 +614,68 @@ struct Node:AudioProcessor {
         updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
         return true;
     }
-    enum Action{Listen,Build,Send,Undo,Variant,Check,Report,Try,Keep,Cancel};
+    enum Action{Listen,Build,Send,Undo,Variant,Check,Report,Try,Keep,Cancel,Series,Predict,Retry};
+    // Called with the registry lock from the editor. A change on any
+    // participating channel invalidates the whole comparison.
+    Review::VocalMix::Result vocalMixSnapshot()const{
+        const auto& v=review.vocals;
+        if(!v.result.id||(review.phase!=Review::Offer&&review.phase!=Review::NoMove))return {};
+        size_t i=0;
+        for(auto* n:registry().nodes){
+            if(n==this||n->num(Group)!=num(Group))continue;
+            int role=n->num(RoleId);
+            if(role==Desk)return {};
+            if(role<=Off||role>=Desk)continue;
+            if(i>=v.tracks.size())return {};
+            const auto& t=v.tracks[i++];
+            if(n->number!=t.id||n->signature()!=t.signature||int(std::round(n->rate.load()))!=t.rate)return {};
+        }
+        return i==v.tracks.size()?v.result:Review::VocalMix::Result{};
+    }
     #include "ReviewActions.inc"
+    int armPass(const std::vector<Node*>& peers,Action op){
+        if(op==Check)busCapture.arm();
+        for(auto p:peers){
+            p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;
+            if(p->auditionOwner.load()!=number)p->auditionOwner=0;
+            p->auditDesk=op==Check?number:0;
+            p->heardTrial=false;p->automationChanged=false;p->checkSettings=p->signature();
+            if(op==Check)p->rendered.arm();
+            p->trialPass=0;
+            if(op==Listen){
+                p->lastVocal=-1;
+                int role=p->num(RoleId);
+                if(p->num(VocalAuto)&&vocal::eligible(role)&&p->get(Limit)>0){
+                    p->vocalProbe.reserve();
+                    p->trialRole=role;
+                    p->trialPass=p->capture.request.load()+1;
+                }
+            }
+            p->capture.arm();p->audit.store(op==Check);
+        }
+        return int(peers.size());
+    }
+    int startTrial(const std::vector<Node*>& peers){
+        auto* node=peers[review.target];
+        review.issue=Review::Issue::None;review.issueId=0;review.offset={};
+        review.busVerdict=BusPass::Verdict::Unavailable;review.mixAfter={};
+        review.finding={};review.trial=review.trialRaw=0;
+        node->auditionStart=review.first;node->auditionEnd=review.end;
+        node->auditionHouse=review.house;node->auditionCut=float(std::lround(10*(review.to-review.from)));
+        node->auditionOwner=number;review.phase=Review::Playing;
+        return armPass(peers,Check);
+    }
     int group(Action op){
         const ScopedLock lock(registry().lock);
         if(op==Listen||op==Build)form={};
         if(op==Cancel){stopTrial();review={};return 0;}
-        if(op!=Report&&op!=Try&&op!=Keep){stopTrial();review={};}
+        if(op!=Report&&op!=Try&&op!=Keep&&op!=Series&&op!=Predict&&op!=Retry){stopTrial();review={};}
         auto fail=[&](int code){
-            if(review.phase==Review::Playing){stopTrial();review.phase=Review::Mismatch;}
+            if(review.phase==Review::Playing||op==Retry){
+                stopTrial();
+                using I=Review::Issue;
+                review.mismatch(code==-6?I::Transport:code==-4?I::Capture:I::Setup);
+            }
             return code;
         };
         if(num(Group)==0||num(RoleId)!=Desk)return fail(-1);
@@ -576,9 +685,16 @@ struct Node:AudioProcessor {
             if(p->num(RoleId)>Off&&p->num(RoleId)<Desk)peers.push_back(p);
         }
         if(peers.empty())return fail(-3);
-        if(op==Try||op==Keep){
-            if(!sameSetup(peers)||(op==Try?review.phase!=Review::Offer:review.phase!=Review::Better)){
-                stopTrial();review.phase=Review::Mismatch;return -5;
+        if(op==Retry){
+            if(!review.canRetry())return -5;
+            if(!sameSetup(peers))return fail(-5);
+            return startTrial(peers);
+        }
+        if(op==Report&&review.phase==Review::Playing&&!sameSetup(peers))return fail(-5);
+        if(op==Try||op==Keep||op==Series||op==Predict){
+            const bool extend=op==Series&&review.canExtend();
+            if(!sameSetup(peers)||(op==Keep?review.phase!=Review::Better:!extend&&review.phase!=Review::Offer)){
+                stopTrial();review.mismatch(Review::Issue::Setup);return -5;
             }
             auto* node=peers[review.target];
             if(op==Keep){
@@ -594,31 +710,17 @@ struct Node:AudioProcessor {
                 for(auto* p:peers){p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;}
                 return 1;
             }
-            node->auditionStart=review.first;node->auditionEnd=review.end;
-            node->auditionHouse=review.house;node->auditionCut=float(std::lround(10*(review.to-review.from)));
-            node->auditionOwner=number;review.phase=Review::Playing;op=Check;
-        }
-        if(op==Listen||op==Check){
-            for(auto p:peers){
-                p->timbreReady=false;p->measuredIn=-1;p->measuredOut=-1;
-                if(p->auditionOwner.load()!=number)p->auditionOwner=0;
-                p->auditDesk=op==Check?number:0;
-                p->heardTrial=false;p->automationChanged=false;p->checkSettings=p->signature();
-                if(op==Check)p->rendered.arm();
-                p->trialPass=0;
-                if(op==Listen){
-                    p->lastVocal=-1;
-                    int role=p->num(RoleId);
-                    if(p->num(VocalAuto)&&vocal::eligible(role)&&p->get(Limit)>0){
-                        p->vocalProbe.reserve();
-                        p->trialRole=role;
-                        p->trialPass=p->capture.request.load()+1;
-                    }
-                }
-                p->capture.arm();p->audit.store(op==Check);
+            if(op==Predict){
+                auto& forecast=review.prediction;
+                if(forecast.pick<0)return -7;
+                forecast.active=true;review.to=forecast.rows[forecast.pick].depth;
             }
-            return int(peers.size());
+            if(extend){
+                if(!review.extendForecast())return -7;
+            }else if(op==Series)review.beginSeries();
+            return startTrial(peers);
         }
+        if(op==Listen||op==Check)return armPass(peers,op);
         std::vector<Stats> data(op==Build||op==Report?peers.size():0);
         int active=0;
         if(op==Build||op==Report){
@@ -627,7 +729,8 @@ struct Node:AudioProcessor {
                 if(c.interrupted.load()&&c.request.load()==c.seen.load())return fail(-6);
                 if(p->num(RoleId)==Kick)data[i].role=Kick; // Reserve priority even without a usable capture.
                 if(!c.request.load()||c.seen.load()!=c.request.load()||c.count.load()<5||!p->timed.load())continue;
-                data[i].read(c,p->num(RoleId));data[i].amount=op==Build?buildAmount(get(Power),p->get(Limit)):0.f;active+=data[i].n>0;
+                data[i].read(c,p->num(RoleId));data[i].phraseEnabled=p->num(PhraseLocal)!=0;
+                data[i].amount=op==Build?buildAmount(get(Power),p->get(Limit)):0.f;active+=data[i].n>0;
             }
             if(active<2)return fail(-4);
         }
@@ -652,10 +755,18 @@ struct Node:AudioProcessor {
             }
             ratePass(peers,data,wet,after);
             stopTrial();
+            if(review.recordTrial()){
+                if(!sameSetup(peers)){review.mismatch(Review::Issue::Setup);return -5;}
+                return startTrial(peers);
+            }
+            // The per-track meters describe only the most recent replay.
+            // Never display them as measurements of a different winner.
+            if(review.series.winner>=0&&review.series.winner!=review.series.current)
+                for(auto* n:peers){n->timbreReady=false;n->measuredIn=-1;n->measuredOut=-1;}
             return active;
         }
         if(op==Variant)set(Seed,float((num(Seed)*73+41)%10000));
-        auto plans=op==Build?optimise(data,num(EnsembleOn)!=0):std::vector<Plan>{};
+        auto plans=op==Build?optimise(data,num(EnsembleOn)!=0,num(PhrasesOn)!=0):std::vector<Plan>{};
         if(op==Build){
             std::vector<Structure::Input> inputs;
             for(size_t i=0;i<data.size();++i)if(data[i].n)

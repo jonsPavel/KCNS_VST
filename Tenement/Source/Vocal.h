@@ -4,13 +4,17 @@
 namespace home::vocal {
 // Dry, Breath, Whisper and their series combination at two intensities.
 // Analyse raw input only. Trial audio never goes into the monitor or project.
-constexpr int paths=7;
+constexpr int paths=9;
+inline bool whisperFirst(int id){return id==7||id==8;}
+inline int profile(int id){return id==7?3:id==8?6:id;}
 inline bool eligible(int role){return role==Lead||role==Double;}
 inline Rack breath(int id){
+    id=profile(id);
     Rack r;r.comp=id==1||id==3||id==4||id==6;
     r.threshold=id>3?-26.f:-22.f;r.ratio=id>3?2.f:1.6f;return r;
 }
 inline WhisperConfig whisper(int id){
+    id=profile(id);
     return {id==2||id==3||id==5||id==6,id>3?-37.f:-33.f,id>3?4.f:2.5f,1.f};
 }
 struct Power{float level=0,high=0,peak=0;};
@@ -77,20 +81,22 @@ inline Decision choose(const Row* rows,int n){
     return d;
 }
 struct Match {
-    float gain=1,target=1;
+    // At high rates a float step can round away before reaching unity.
+    double gain=1;
+    float target=1;
     void configure(float amount,float db,bool comp){
         target=comp?std::pow(10.f,.05f*sat(amount)*std::clamp(db,0.f,1.5f)):1.f;
     }
     void process(float& l,float& r,float pole){
         gain+=pole*(target-gain);
         if(std::abs(gain-target)<.00005f)gain=target;
-        l*=gain;r*=gain;
+        l*=float(gain);r*=float(gain);
     }
 };
 struct Probe {
     std::vector<Row> rows;
     std::atomic<int> published{0},pass{0};
-    Modules comps[2];Whisper esses[4];
+    Modules comps[4];Whisper esses[4];
     Blade::Filter split[paths][2]{};
     Row current{};int tick=-1,samples=0;
     void reserve(){if(rows.empty())rows.resize(N);}
@@ -123,6 +129,8 @@ struct Probe {
             float a=l,b=r,c=l,d=r;
             comps[j].process(a,b,1,breath(k));observe(k,a,b);
             esses[j*2].process(c,d,1,whisper(k+1),false);observe(k+1,c,d);
+            // Reuse the standalone de-esser output, with independent compressor memory.
+            comps[j+2].process(c,d,1,breath(7+j));observe(7+j,c,d);
             esses[j*2+1].process(a,b,1,whisper(k+2),false);observe(k+2,a,b);
         }
     }

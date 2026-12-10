@@ -1,13 +1,15 @@
 {
     auto panel=make(Desk,24),v=make(Lead,24),g=make(Guitar,24);
     panel->set(Power,100);
-    auto play=[&](int shift=0,float gain=1.f,bool altered=false){
+    int busMode=0;
+    auto play=[&](int shift=0,float gain=1.f,bool altered=false,int trimEnd=0){
         v->reset();g->reset();
         std::vector<float> out;
         for(int k=0;k<1500;k++){
             clk.t=128*k+shift;
-            AudioBuffer<float> a(2,128),b(2,128);
-            for(int i=0;i<128;i++){
+            const int count=k==1499?128-trimEnd:128;
+            AudioBuffer<float> a(2,count),b(2,count);
+            for(int i=0;i<count;i++){
                 const double t=(128*k+i)/48000.,u=std::fmod(t,.5);
                 const double phase=6.28318530718*t;
                 const double fade=std::min({1.,t*100,(4.-t)*100});
@@ -16,7 +18,27 @@
                 for(int c=0;c<2;c++){a.setSample(c,i,m);b.setSample(c,i,l);}
             }
             v->processBlock(a,midi);g->processBlock(b,midi);
-            for(int j=0;j<128;j++){
+            if(busMode){
+                AudioBuffer<float> sum(2,count);
+                for(int c=0;c<2;c++)for(int j=0;j<count;j++){
+                    float x=a.getSample(c,j)+b.getSample(c,j);
+                    if(busMode==2&&c==1)x=-x;
+                    if(busMode==7&&c==1&&clk.t+j>=48000&&clk.t+j<57600)x=-x;
+                    if(busMode==8&&c==1){
+                        int u=int(clk.t)+j-50400;
+                        if(u>=0&&u<9600&&(u<2880||u>=6720))x=-x;
+                    }
+                    if(busMode==3&&k==749&&j==20)x=1.2f;
+                    if(busMode==4)x*=.5f;
+                    if(busMode==5)x=0;
+                    sum.setSample(c,j,x);
+                }
+                if(busMode==6)clk.t+=1;
+                panel->processBlock(sum,midi);
+                float check=sum.getSample(1,std::min(40,count-1));
+                if(!std::isfinite(check))throw std::runtime_error("bad Desk output");
+            }
+            for(int j=0;j<count;j++){
                 out.push_back(a.getSample(0,j));out.push_back(b.getSample(0,j));
             }
         }
@@ -47,6 +69,7 @@
         changed.attack=rv.original.attack-1.51f;CHECK(!rejected.passes(changed))
         std::cout<<"PASS decline: no matched gain, no raw gain, level, timbre, attack"<<std::endl;
     }
+    CHECK(rv.busVerdict==BusPass::Verdict::Unavailable)
     CHECK(play()==a)
     CHECK(panel->group(Node::Keep)==1&&g->get(Cut)==old&&g->sections.any())
     CHECK(play()==b)
@@ -54,6 +77,29 @@
     std::ofstream f("review.f32",std::ios::binary);
     for(auto* z:{&a,&b})f.write((const char*)z->data(),z->size()*sizeof(float));
     CHECK(f.good())
+    #include "BusReview/Integration.inc"
+    #include "Search/Integration.inc"
+    // No Desk signal: stems alone must distinguish edits inside one 40 ms bin.
+    CHECK(panel->group(Node::Check)==2&&play()==a)
+    CHECK(panel->group(Node::Report)==2&&rv.phase==Review::Offer)
+    CHECK(panel->group(Node::Try)==2)
+    for(auto [shift,trim]:std::array<std::pair<int,int>,3>{{{1,0},{0,1},{48,96}}}){
+        play(shift,1,false,trim);
+        CHECK(panel->group(Node::Report)==2&&rv.canRetry())
+        CHECK(rv.issue==(shift?Review::Issue::Start:Review::Issue::Duration))
+        CHECK(rv.offset.visible()&&rv.offset.rate==48000)
+        CHECK(rv.offset.reference.first==0&&rv.offset.reference.end==192000)
+        CHECK(rv.offset.actual.first==shift&&rv.offset.actual.end==192000+shift-trim)
+        CHECK(!g->auditionOwner&&!g->sections.any())
+        panel->set(Language,0);
+        shot(*panel,trim==96?"range-both.png":trim?"range-end.png":"range-one.png");
+        panel->set(Language,1);
+        if(trim==96)shot(*panel,"range-both-en.png");
+        CHECK(panel->group(Node::Retry)==2&&!rv.offset.visible())
+    }
+    CHECK(play()==b&&panel->group(Node::Report)==2&&rv.phase==Review::Better)
+    CHECK(!rv.offset.visible()&&panel->group(Node::Cancel)==0)
+    std::cout<<"PASS sample range, track only, one sample start/end, opposite edges, retry parity"<<std::endl;
     for(int kind=0;kind<5;kind++){
         CHECK(panel->group(Node::Check)==2)
         play();CHECK(panel->group(Node::Report)==2&&rv.phase==Review::Offer)
@@ -66,12 +112,34 @@
         play(kind==0?1920:0,kind==1?.7f:1.f,kind==2);
         g->setNonRealtime(false);
         CHECK(panel->group(Node::Report)==2&&rv.phase==Review::Mismatch)
+        using I=Review::Issue;
+        CHECK(rv.canRetry()&&!g->auditionOwner&&!g->audit&&!g->sections.any())
+        if(kind==0){
+            CHECK(rv.issue==I::Start)
+            panel->set(Language,0);shot(*panel,"retry-start.png");panel->set(Language,1);
+            CHECK(panel->group(Node::Retry)==2)
+            play(1920);CHECK(panel->group(Node::Report)==2&&rv.canRetry()&&rv.issue==I::Start)
+            CHECK(panel->group(Node::Retry)==2&&play()==b&&panel->group(Node::Report)==2)
+            CHECK(rv.phase==Review::Better&&!rv.canRetry()&&!g->sections.any())
+            continue;
+        }
+        if(kind==1){
+            CHECK(rv.issue==I::Power&&rv.issueId==g->number)
+            float original=g->get(Trim);g->set(Trim,original>0?-1.f:1.f);
+            CHECK(panel->group(Node::Retry)<0&&!rv.canRetry()&&rv.issue==I::Setup&&!g->auditionOwner)
+            g->set(Trim,original);
+        }
+        if(kind==2)CHECK(rv.issue==I::Power||rv.issue==I::Spectrum)
+        if(kind==3)CHECK(rv.issue==I::NotHeard)
         CHECK(panel->group(Node::Keep)<0&&g->get(Cut)==old)
     }
     CHECK(panel->group(Node::Check)==2)
     play();CHECK(panel->group(Node::Report)==2)
     CHECK(panel->group(Node::Try)==2)
     CHECK(panel->group(Node::Report)<0&&!g->auditionOwner.load()&&!v->audit&&!g->audit)
+    CHECK(rv.canRetry()&&rv.issue==Review::Issue::Capture)
+    CHECK(panel->group(Node::Cancel)==0&&!rv.canRetry())
+    std::cout<<"PASS repeat mismatch, missing pass, retry, changed setup, offline, cancel"<<std::endl;
     CHECK(panel->group(Node::Check)==2)
     play();CHECK(panel->group(Node::Report)==2)
     g->set(Trim,1.f);

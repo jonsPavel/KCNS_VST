@@ -141,8 +141,14 @@ struct Basement {
         if(active){
             subGain+=glide*(c.sub-subGain);mono+=glide*(amount*c.mono-mono);
             level+=glide*(amount*c.colour*(c.quick?std::max(gate,earlyGate):gate)-level);
-        }else{
+        }else if(subGain!=0||mono!=0||level!=0){
             subGain-=glide*subGain;mono-=glide*mono;level-=glide*level;
+            // End the fade exactly, including when one input channel is
+            // silent. Keep tracking pitch and levels during automation.
+            if(std::abs(subGain)+mono+level<1.e-8f){
+                subGain=mono=level=0;
+                overtones.a.x=overtones.a.y=overtones.b.x=overtones.b.y=0;
+            }
         }
         float amp=std::sqrt(2*env+1.e-10f);
         float u=std::clamp(x/std::max(.002f,amp),-1.f,1.f),sq=u*u;

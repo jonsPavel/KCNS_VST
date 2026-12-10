@@ -72,7 +72,7 @@ int main(int argc,char** argv){
         if(argc>5&&(argc-5)%6)return 2;
         for(int arg=5;arg+5<argc;arg+=6)if(std::stoi(argv[arg])==j+1)
             s.controls.at(std::stoi(argv[arg+1])-1).set(fs,std::stof(argv[arg+2]),std::stof(argv[arg+3]),std::stof(argv[arg+4]),std::stof(argv[arg+5]));
-        Whisper de;de.prepare(fs);WhisperConfig ws;vocal::Match match;
+        bool earlyWhisper=false;Whisper de;de.prepare(fs);WhisperConfig ws;vocal::Match match;
         if(vocal::eligible(s.role)&&q>0&&std::getenv("TENEMENT_VOCAL")&&std::string(std::getenv("TENEMENT_VOCAL"))=="1"){
             vocal::Probe probe;probe.reserve();probe.begin(fs,1);
             for(size_t i=0;i<x.size();i++)probe.push(int(i/frame),x[i][j].l,x[i][j].r);
@@ -81,7 +81,7 @@ int main(int argc,char** argv){
             if(d.id>=0){
                 auto c=vocal::breath(d.id);
                 rack.comp=c.comp;rack.threshold=c.threshold;rack.ratio=c.ratio;
-                ws=vocal::whisper(d.id);
+                earlyWhisper=vocal::whisperFirst(d.id);ws=vocal::whisper(d.id);
                 match.configure(q,d.makeup,c.comp);
             }
         }
@@ -95,8 +95,10 @@ int main(int argc,char** argv){
                 s.voice=Voice::decode(z,tick,s.role,s.band);
             }
             if(i%441==0)s.select(row,int(i/frame),int((i/441)%4));
-            dsp.process(v.l,v.r,0,s,g,gain,*cap,-1);modules.process(v.l,v.r,q,rack);
-            if(ws.on)de.process(v.l,v.r,q,ws,false);
+            dsp.process(v.l,v.r,0,s,g,gain,*cap,-1);
+            if(ws.on&&earlyWhisper)de.process(v.l,v.r,q,ws,false);
+            modules.process(v.l,v.r,q,rack);
+            if(ws.on&&!earlyWhisper)de.process(v.l,v.r,q,ws,false);
             match.process(v.l,v.r,dsp.pole);
             if(i%441==440){
                 trace<<j<<' '<<i/441;

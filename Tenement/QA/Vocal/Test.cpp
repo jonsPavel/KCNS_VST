@@ -1,4 +1,6 @@
 #include "Vocal.h"
+#include "Fixture.h"
+#include "Basement.h"
 #include <cassert>
 #include <iostream>
 #include <chrono>
@@ -6,6 +8,27 @@ using namespace home;
 using namespace home::vocal;
 int main(){
     assert(eligible(Lead)&&eligible(Double)&&!eligible(Drums)&&!eligible(Synth));
+    int fails=0;
+    for(int sr:{44100,48000,96000,192000}){
+        Match gain;
+        float pole=1-std::exp(-1.f/(.009f*sr));
+        Basement bass;bass.prepare(sr);
+        BasementConfig cfg{true,-.55f,.9f,.8f,false};
+        int lastBass=0,lastGain=0;
+        for(int i=0;i<sr;++i){
+            float amount=i<sr/2?1.f:0.f;
+            float a=.18f*std::sin(6.283185307*65*i/sr),b=i%2?.12f:0.f;
+            float l=a,r=b;
+            bass.process(l,r,amount,cfg,false);
+            if(l!=a||r!=b)lastBass=i;
+            l=a;r=b;gain.configure(amount,1.5f,true);gain.process(l,r,pole);
+            if(l!=a||r!=b)lastGain=i;
+        }
+        std::cout<<"Bypass Hz="<<sr<<" bass ms="<<(lastBass+1-sr/2)*1000./sr
+                 <<" makeup ms="<<(lastGain+1-sr/2)*1000./sr<<std::endl;
+        if(lastGain>=sr*3/4||lastBass>=sr*3/4||lastGain<sr/2||lastBass<sr/2)++fails;
+    }
+    assert(!fails);
     Probe p;p.reserve();auto* rows=p.rows.data();
     assert(p.result(0).id==-1);
     for(int rate:{44100,48000,96000}){
@@ -37,6 +60,21 @@ int main(){
         double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
         std::cout<<rate<<" probe time per second of synthetic input "<<elapsed*1000/20.5<<" ms\n";
     }
+    for(int id:{7,8}){
+        assert(whisperFirst(id)&&whisper(id).on&&breath(id).comp);
+        assert(breath(id).threshold==breath(profile(id)).threshold);
+        assert(whisper(id).range==whisper(profile(id)).range);
+    }
+    p.begin(48000,10);
+    VocalFixture fixture;
+    for(int i=0;i<96000;i++){
+        float x=fixture.sample(i);
+        p.push(i/1920,x,x);
+    }
+    p.finish();
+    auto pick=p.result(10);
+    std::cout<<"Vocal order "<<pick.id<<" score "<<pick.score<<" forward "<<pick.merit[3]<<" bytes "<<sizeof(Row)*N<<std::endl;
+    assert(pick.id==7&&pick.merit[7]>pick.merit[3]);
     std::vector<Row> r(100);
     for(int i=0;i<100;i++){
         float x=i<80?.001f:.01f;

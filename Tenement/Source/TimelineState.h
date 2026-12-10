@@ -1,7 +1,8 @@
 #pragma once
 #include "Sections.h"
+#include "Phrases.h"
 namespace home::timelineState {
-enum class Kind { Curve, Voice, Section };
+enum class Kind { Curve, Voice, Section, Phrase };
 // Up to v10 the saved index used a one-minute ring. Re-index all layers
 // by absolute project time, including a pass starting after minute one.
 inline bool insert(std::vector<uint64_t>& out,uint64_t value,int version,int index,Kind kind){
@@ -17,6 +18,7 @@ inline bool insert(std::vector<uint64_t>& out,uint64_t value,int version,int ind
     if(dest>=int(out.size())||out[dest])return false;
     if(kind==Kind::Voice&&!Voice::valid(value,dest))return false;
     if(kind==Kind::Section&&!Sections::valid(value,dest))return false;
+    if(kind==Kind::Phrase&&(version<12||!phrase::valid(value)))return false;
     out[dest]=value;
     return true;
 }

@@ -8,19 +8,24 @@ struct Clock:AudioPlayHead{
     Optional<PositionInfo> getPosition()const override{PositionInfo p;p.setTimeInSamples(t);p.setIsPlaying(true);return p;}
 };
 #include "Demo.h"
-void shot(Node& p,String path,int page=0,bool timbre=false){
+#include "Vocal/Fixture.h"
+void shot(Node& p,String path,int page=0,bool timbre=false,bool mix=false){
     std::unique_ptr<AudioProcessorEditor> ui(p.createEditor());
-    static_cast<View*>(ui.get())->showPage(page,timbre);
+    static_cast<View*>(ui.get())->showPage(page,timbre,mix);
     auto image=ui->createComponentSnapshot(ui->getLocalBounds());
     FileOutputStream file(File::getCurrentWorkingDirectory().getChildFile(path));
     file.setPosition(0);file.truncate();PNGImageFormat().writeImageToStream(image,file);
 }
-int main(){
+int main(int argc,char** argv){
     ScopedJuceInitialiser_GUI init;
     Clock clk;MidiBuffer midi;
     auto make=[&](int role,int group=1){
         auto p=std::make_unique<Node>();p->setPlayHead(&clk);p->setRateAndBufferSizeDetails(48000,128);
         p->prepareToPlay(48000,128);p->set(RoleId,float(role));p->set(Group,float(group));return p;};
+    if(argc>1&&String(argv[1])=="--bass"){
+        #include "Forecast/BassLines.inc"
+        return 0;
+    }
     auto desk=make(Desk),lead=make(Lead),bed=make(Guitar),kick=make(Kick),bass=make(Bass),other=make(Synth,2);
     {
         CHECK(bed->num(Language)==1)
@@ -39,23 +44,23 @@ int main(){
         auto tmp=make(Off,0);tmp->setStateInformation(prefs.getData(),int(prefs.getSize()));
         CHECK(tmp->num(Language)==0)
         click(83,59,both);CHECK(bed->num(Language)==1)
-        click(344,330,0);click(631,382,0);click(768,382,0);
+        click(314,330,0);click(631,382,0);click(768,382,0);
         CHECK(bed->num(YardLearn)&&bed->num(RoomKey))
         click(631,382,0);click(768,382,0);
-        click(524,330,0);click(510,386,0);CHECK(bed->num(BladeOn)==1)
+        click(480,330,0);click(510,386,0);CHECK(bed->num(BladeOn)==1)
         click(710,386,0);CHECK(bed->num(BladeKey)==1)
         click(710,386,0);click(510,386,0);CHECK(!bed->num(BladeKey)&&!bed->num(BladeOn))
-        click(708,330,0);click(510,386,0);click(630,386,0);
+        click(646,330,0);click(510,386,0);click(630,386,0);
         CHECK(bed->num(PulseOn)&&bed->num(PulseLearn))
         click(510,386,0);click(630,386,0);
-        click(615,330,0);click(510,386,0);click(630,386,0);
+        click(563,330,0);click(510,386,0);click(630,386,0);
         CHECK(bed->num(WhisperOn)&&bed->num(WhisperLearn))
         bed->set(Power,80);
         Point<float> pos(762,383);auto now=Time::getCurrentTime();
         MouseEvent down(Desktop::getInstance().getMainMouseSource(),pos,ModifierKeys(ModifierKeys::leftButtonModifier),1,0,0,0,0,ui.get(),ui.get(),now,pos,now,1,false);
         ui->mouseDown(down);CHECK(bed->monitorRemoved.load())
         ui->mouseUp(down);CHECK(!bed->monitorRemoved.load())
-        click(797,330,0);click(510,386,0);click(630,386,0);
+        click(729,330,0);click(510,386,0);click(630,386,0);
         CHECK(bed->num(BasementOn)&&bed->num(BasementLearn))
         click(530,525,0);CHECK(bed->num(QuickBass))
         click(530,525,0);CHECK(!bed->num(QuickBass))
@@ -73,6 +78,12 @@ int main(){
     auto fill=[&](int hz,float a){for(int i=0;i<128;i++){
         float z=a*std::sin((clk.t+i)*6.283185307179586*hz/48000);
         buf.setSample(0,i,z);buf.setSample(1,i,z);}};
+    #include "Vocal/Order.inc"
+    #include "Vocal/Mix.inc"
+    #include "Phrases/Desk.inc"
+    #include "Phrases/Double.inc"
+    #include "Phrases/Residual.inc"
+    #include "Phrases/Channels.inc"
     for(int k=0;k<750;k++){
         clk.t=k*128;
         for(auto p:{lead.get(),bed.get(),kick.get(),bass.get()}){
@@ -402,15 +413,19 @@ int main(){
         CHECK(panel->group(Node::Report)<0)
         std::cout<<"PASS gain invariance, mute, mismatched timing, rearm, block sizes, HP 150"<<std::endl;
     }
+
     #include "Core/DeskTests.inc"
     #include "StructureTests.inc"
     #include "SectionsTests.inc"
     #include "ReviewTests.inc"
+    #include "Forecast/Matrix.inc"
     #include "SpeechReview.inc"
     demo(clk);std::vector<std::unique_ptr<Node>> nodes;
     for(int j=0;j<32;++j){auto n=make(Guitar);n->set(Power,100);n->set(Scene,3);nodes.push_back(std::move(n));}
     for(int mode:{0,1,2})for(int size:{64,128,512}){
         for(auto& n:nodes){
+            n->set(Trim,-3);
+            for(int t=0;t<170;t++)n->phraseLane[t]=phrase::encode(t,Guitar,(t%30)*.05f);
             n->set(EqOn,1);n->set(CompOn,1);n->set(FieldOn,1);n->set(BladeOn,1);n->set(WhisperOn,1);n->set(PulseOn,1);n->set(PulseBody,-.5f);n->set(MidGain,-1.5f);n->set(Spread,135);n->set(Early,40);n->set(RoomGuard,9);
             n->set(BasementOn,1);n->set(Translate,50);n->set(QuickBass,1);
             n->audit=mode==2;
@@ -431,4 +446,3 @@ int main(){
         std::cout<<"mode="<<mode<<" 32 serial processors, 48k/"<<size<<" n=500 us median="<<times[249]<<" p99="<<times[494]<<" max="<<times.back()<<" missed="<<misses<<std::endl;
     }
 }
-

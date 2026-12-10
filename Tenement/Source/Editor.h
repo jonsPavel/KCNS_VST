@@ -3,18 +3,26 @@ namespace home {
 class View final:public AudioProcessorEditor,private Timer{
     Node& p;
     using Box=Rectangle<int>;
-    static constexpr int Tabs=Count+10;
-    static constexpr int Select=Tabs+10,Delta=Select+3,Small=Delta+1,Overlap=Small+1,ColourView=Overlap+1,ClearLocal=ColourView+1;
-    static constexpr int MapToggle=ClearLocal+1,HearRelay=MapToggle+1,PickRelay=HearRelay+1,ResetRelay=PickRelay+B,ZoneId=ResetRelay+1,Last=ZoneId+Structure::limit-1;
+    static constexpr int SeriesButton=Count+Node::Series,PredictButton=Count+Node::Predict,RetryButton=Count+Node::Retry,Tabs=RetryButton+1;
+    static constexpr int Select=Tabs+10,Delta=Select+3,Small=Delta+1,Overlap=Small+1,ColourView=Overlap+1,MixView=ColourView+1,ClearLocal=MixView+1;
+    static constexpr int MapToggle=ClearLocal+1,HearRelay=MapToggle+1,PickRelay=HearRelay+1,ResetRelay=PickRelay+B,ChannelList=ResetRelay+1,PrevTracks=ChannelList+1,NextTracks=PrevTracks+1,RowId=NextTracks+1,ZoneId=RowId+4,Last=ZoneId+Structure::limit-1;
     Box hit[Last+1]{};
-    bool mapOpen=true;
+    bool mapOpen=true,channelsOpen=false;
+    int offset=0,shownHouse=-1;
+    struct Reading {
+        int id=0,role=0,band=0,driver=0;
+        float amount=0,balance=0,returned=0,cut=0;
+        bool enabled=false;
+    };
+    std::array<Reading,4> visible{};
     int focusZone=0;
-    bool showTimbre=false;
+    bool showTimbre=false,showMix=false;
     int page=0,selected=1,relayBand=3;
     int hover=-1,drag=-1;float start=0;uint32 entered=0;
     String msg; bool en=false;
     String tr(const char* ru,const char* eng)const{return String::fromUTF8(en?eng:ru);}
     String label(int j)const{
+        if(j==PhrasesOn)return tr("Фразы","Phrases");
         if(j==EnsembleOn)return tr("Ансамбль","Ensemble");
         if(j==VocalAuto)return tr("Автовокал","Vocal Auto");
         if(j==VocalMatch)return tr("Возврат, дБ","Makeup, dB");
@@ -28,6 +36,10 @@ class View final:public AudioProcessorEditor,private Timer{
         if(j==HearRelay)return tr("Разница","Delta");
         if(j==RelayOn)return tr("Реле","Relay");
         if(j>=Gate0&&j<=Gate5)return choice(Band,j-Gate0);
+        if(j==RetryButton)return tr("Повторить","Retry");
+        if(j==PredictButton)return tr("Прогноз ×1","Predict ×1");
+        if(j==SeriesButton&&p.review.canExtend())return tr("Ещё ×2","Two more");
+        if(j==SeriesButton)return tr("Серия ×3","Series ×3");
         if(j==Count+7)return tr("Проба","Try");
         if(j==MapToggle)return mapOpen?tr("Ручки","Controls"):tr("Карта","Map");
         if(j>=ZoneId)return tr("Фрагмент","Passage");
@@ -35,6 +47,7 @@ class View final:public AudioProcessorEditor,private Timer{
         if(j==Count+8)return tr("Только здесь","Keep section");
         if(j==Count+9)return tr("Отмена","Dismiss");
         if(j==QuickBass)return tr("Короткие","Short notes");
+        if(j==MixView)return tr("Вокал","Vocal mix");
         if(j==Overlap)return tr("Конкуренция","Overlap");
         if(j==ColourView)return tr("Тембр","Timbre");
         if(j==Early)return tr("Отражения, %","Early, %");
@@ -66,9 +79,88 @@ class View final:public AudioProcessorEditor,private Timer{
         if(i==RoleId)return StringArray::fromTokens(tr("Выбери роль|Лид|Дабл|Гитара|Бочка|Ударные|Бас|Синт|Эффекты|Пульт|Наблюдатель","Choose role|Lead|Double|Guitar|Kick|Drums|Bass|Synth|FX|Desk|Observer"),"|","")[v];
         return StringArray::fromTokens(tr("Баланс|Окно|На пролёте|За стеной|До обрыва|Электричка","Balance|Window|Landing|Next door|Breaking point|First train"),"|","")[v];
     }
+    #include "Findings.inc"
+    String mismatchTitle()const{
+        using I=Review::Issue;
+        switch(p.review.issue){
+            case I::Setup:return tr("Изменились условия","Setup changed");
+            case I::Transport:return tr("Скачок позиции","Transport jump");
+            case I::Capture:return tr("Неполный захват","Incomplete capture");
+            case I::NotHeard:return tr("Проба не прозвучала","Trial not heard");
+            case I::Automation:return tr("Параметры менялись","Parameters moved");
+            case I::Start:return tr("Другое начало","Start changed");
+            case I::Duration:return tr("Другая длина","Length changed");
+            case I::Power:return tr("Изменилась динамика","Power profile changed");
+            case I::Spectrum:return tr("Другой спектр","Spectrum changed");
+            case I::Signal:return tr("Мало сигнала","Insufficient signal");
+            case I::Bus:return tr("Шина не совпала","Bus mismatch");
+            default:return tr("Проходы различаются","Passes differ");
+        }
+    }
+    String mismatchHelp()const{
+        using I=Review::Issue;
+        const auto& off=p.review.offset;
+        if(off.visible()){
+            auto move=[&](int64_t samples){
+                if(!samples)return tr("без изменений","unchanged");
+                return String(std::abs(1000.*samples/off.rate),3)+
+                    (samples<0?tr(" мс раньше"," ms earlier"):tr(" мс позже"," ms later"));
+            };
+            auto first=off.reference.first-off.actual.first;
+            auto end=off.reference.end-off.actual.end;
+            if(first==end)return tr("Сдвинь весь фрагмент на ","Shift the whole range ")+move(first)+
+               tr(". Длину сохрани.",". Keep its length.");
+            return tr("Начало — ","Start — ")+move(first)+tr(". Конец — ",". End — ")+move(end)+".";
+        }
+        switch(p.review.issue){
+            case I::Setup:return tr("Проверь состав дома, настройки и частоту проекта. Начни с «Проверить».","Check group members, settings and sample rate. Start again with Check.");
+            case I::Automation:return tr("Проверь автоматизацию параметров и начни новую проверку.","Check parameter automation and start a new Check.");
+            case I::Bus:return tr("Проверь вход пульта, число каналов и границы фрагмента. Повтори тот же участок.","Check Desk input, channel count and playback boundaries. Replay the original range.");
+            case I::NotHeard:return tr("Повтори в реальном времени на том же участке. Проба не работает при экспорте.","Replay the same range in real time. Trials are disabled during offline export.");
+            case I::Power:case I::Spectrum:case I::Signal:
+                return tr("Проверь входной звук и автоматизацию до плагина. Повтори с тем же материалом.","Check the input and upstream automation. Replay the same material.");
+            case I::Capture:return tr("Запусти воспроизведение в DAW. Нужны время проекта и две активные дорожки.","Play in the DAW with host timing and two active tracks.");
+            default:return tr("Восстанови границы выделения в DAW и повтори без петли и перемотки.","Restore the original selection in the DAW. Replay without looping or seeking.");
+        }
+    }
     String help(int i,bool detail)const{
+        if(i==RetryButton)return detail?tr("Сохраняет предыдущие замеры. При изменении настроек начни с «Проверить».","Earlier measurements stay in the series. Changed settings require a new Check."):
+            tr("Нажми, проиграй тот же фрагмент, останови и нажми «Итог».","Click, replay the same passage, stop and press Result.");
+        if(i<0&&p.num(RoleId)==Desk&&p.review.phase==Review::Mismatch)return mismatchHelp();
+        if(i<0&&p.num(RoleId)==Desk){
+            const auto& rv=p.review;
+            if(rv.phase!=Review::Mismatch&&i<=-2&&i>=-4&&-2-i<rv.series.count){
+                const auto& row=rv.series.items[-2-i];
+                if(row.measured&&!row.passed)return findingHelp(row.finding,row.verdict,row.bus,detail);
+            }
+            if(rv.phase==Review::Declined){
+                if(rv.series.count)return tr("Ни одна проба не прошла. Наведи курсор на карточку, чтобы увидеть замер.",
+                                             "No trial passed. Hover over a card to see the measurement.");
+                return findingHelp(rv.finding,rv.busVerdict,rv.mixAfter,detail);
+            }
+        }
+        if(i<0&&p.num(RoleId)==Desk&&p.review.phase==Review::Offer&&p.review.prediction.noPick())
+            return tr("Прогноз без рекомендации. «Серия ×3» проверит все варианты. «Отмена» оставит звук как есть.",
+                      "No predicted winner. Series ×3 measures all three. Dismiss keeps the original sound.");
+        if(i<0&&p.num(RoleId)==Desk&&p.review.phase==Review::Offer&&p.review.prediction.pick>=0)
+            return tr("Прогноз ×1 проверит одну глубину. Серия ×3 измерит все три. Проба использует исходное предложение.","Predict checks one estimated depth. Series measures all three. Try uses the original suggestion.");
+        if(i<0&&p.num(RoleId)==Desk&&p.review.prediction.active&&p.review.phase==Review::Playing)
+            return tr("Повтори тот же участок один раз, останови и нажми «Итог».","Replay the same range once, stop and press Result.");
+        if(i<0&&p.num(RoleId)==Desk&&p.review.series.count&&p.review.phase==Review::Playing)
+            return tr("Повтори тот же фрагмент, останови и нажми «Итог». Следующая проба подготовится автоматически.","Replay the same range, stop and press Result. The next trial will be armed automatically.");
+        if(i<0&&p.num(RoleId)==Desk&&p.review.series.winner>=0&&p.review.phase==Review::Better)
+            return tr("Выбран вариант с меньшей конкуренцией. «Только здесь» сохранит его на проверенном участке.","Selected a lower-overlap trial. Keep section saves it only within this range.");
+        if(i<0&&p.num(RoleId)==Desk&&msg.isEmpty()&&
+           (p.review.phase==Review::Better||p.review.phase==Review::Declined||p.review.phase==Review::Saved))
+            return tr("На входе пульта измеряется весь проход. Моно показывает изменение уровня при сложении каналов.","Desk measures the full pass at its input. Mono shows the level change when folding down.");
+        if(i<0&&channelsOpen&&p.num(RoleId)==Desk&&p.review.phase==Review::Idle&&msg.isEmpty())
+            return tr("Нажми на значение в столбце «Фразы», чтобы отключить или вернуть поправку этой дорожки.","Click a Return value to bypass or restore the phrase curve on that track.");
+        if(i==ChannelList)return detail?tr("Баланс и возврат учитывают Власть и Предел. Справа — сильнейшая уступка одной полосы в конце блока.","Balance and return include Authority and Limit. The right side shows the strongest band cut at block end."):tr("Посмотри, какие дорожки уступают место друг другу.","See which tracks make room for one another.");
+        if(i==PrevTracks||i==NextTracks)return tr("Другие дорожки этого дома.","More tracks in this house.");
+        if(i>=RowId&&i<ZoneId)return detail?tr("Кнопка оставляет кривую в проекте. Нажми ещё раз для возврата. Баланс и Реле продолжают работать.","The curve stays in the project. Click again to restore it. Balance and Relay keep working."):tr("Включить или убрать возврат в паузах только на этой дорожке.","Toggle the phrase return on this track alone.");
+        if(i==PhrasesOn)return detail?tr("При сборке вернётся до 2 дБ из снятого Балансом в паузах лида от 400 мс. Для отмены выключи и собери заново.","Build restores up to 2 dB of Balance cuts in lead gaps of 400 ms or more. Switch off and rebuild to clear."):tr("После сборки гитара и синт выходят вперёд в паузах вокала.","After Build, guitar and synth step forward between vocal lines.");
         if(i==EnsembleOn)return tr("При следующей сборке сравнить уровни одновременно звучащих ролей. Проверь Баланс на каналах.","Next Build balances simultaneous roles. Inspect Balance on each channel.");
-        if(i==VocalAuto)return detail?tr("На Lead и Double Build заменит настройки компрессора и деэссера. Compare вернёт прежнее состояние.","On Lead or Double, Build replaces compressor and de-esser settings. Compare restores the previous state."):tr("Включи до Listen для сравнения шести обработок и обхода.","Enable before Listen to test six vocal chains against bypass.");
+        if(i==VocalAuto)return detail?tr("На Lead и Double Build заменит настройки компрессора и деэссера. Compare вернёт прежнее состояние.","On Lead or Double, Build replaces compressor and de-esser settings. Compare restores the previous state."):tr("Включи до Listen для сравнения восьми обработок и обхода.","Enable before Listen to test eight vocal chains against bypass.");
         if(i==VocalMatch)return tr("Компенсация уровня после цепочки при включённом Breath. Тяни с Shift для точной настройки.","Post-chain gain while Breath is on. Shift-drag for fine control.");
         if(i>=PickRelay&&i<ResetRelay)return tr("Выбрать полосу для редактирования. Кнопка под индикатором включает обработку.","Select a band to edit. The button below its meter toggles processing.");
         if(i==ResetRelay)return tr("Вернуть четыре параметра выбранной полосы к исходным значениям.","Restore the four defaults for this band only.");
@@ -80,6 +172,12 @@ class View final:public AudioProcessorEditor,private Timer{
         if(i==RelayOn)return tr("Отключить выученные уступки. Внешний ключ работает независимо.","Bypass learned cuts. External key stays active.");
         if(i>=Gate0&&i<=Gate5)return tr("Нажми, чтобы защитить эту полосу от выученной уступки. Вверху показана ведущая роль за 40 мс.","Click to protect this band from learned cuts. The label shows the strongest driver over 40 ms.");
         if(i<0&&page==9)return msg.isNotEmpty()?msg:tr("Выбери частоту и тяни регулятор. Под индикаторами можно отключить полосы.","Select a frequency and drag a knob. Use the lower buttons to protect individual bands.");
+        if(i==PredictButton)return detail?tr("Расчёт по шести полосам и времени срабатывания. Пик и моно проверяются на шине при повторе.","Estimated from six bands and their envelopes. Replay to check peak and mono at Desk."):tr("Повтори один раз для проверки выбранной глубины и нажми «Итог».","Replay once to verify the suggested depth, then press Result.");
+        if(i==SeriesButton&&p.review.canExtend())return detail?
+            tr("Замер сохранится в серии. Повтори тот же участок дважды, каждый раз нажимая «Итог». Отклонённая проба не победит.",
+               "The measured trial stays in the series. Replay twice and press Result after each pass. Failed trials cannot win."):
+            tr("Проверить две оставшиеся глубины.","Measure the other two depths.");
+        if(i==SeriesButton)return detail?tr("Три прохода одного участка. Среди допущенных проб при близких оценках выбирается меньшая уступка. Сохранение вручную.","Replay one range three times. Similar passing scores favour a lighter cut. Keep the result manually."):tr("Сравнить три глубины. После каждого повтора останови и нажми «Итог».","Compare three depths. Stop and press Result after each replay.");
         if(i==Count+7)return tr("Проиграй тот же участок с пробной уступкой. Останови и нажми Итог. Проект пока не меняется.","Play the same passage with the trial cut. Stop and press Result. The project setting stays unchanged.");
         if(i==MapToggle)return tr("Переключить карту и регуляторы. Звук не изменится.","Switch between map and controls. Audio stays unchanged.");
         if(i>=ZoneId)return detail?tr("Буквы отмечают сходство ролей и спектра. Выдели интервал в DAW и запусти проверку.","Letters group similar roles and spectra. Set this range in your DAW and run Check."):tr("Выбери отрезок, чтобы увидеть время в проекте.","Select a passage to see its project times.");
@@ -87,6 +185,8 @@ class View final:public AudioProcessorEditor,private Timer{
         if(i==Count+8)return tr("Сохранить поправку только в проверенной области. Базовая уступка не меняется.","Keep only inside the checked range. Base Yield stays unchanged.");
         if(i==Count+9)return tr("Завершить пробу и закрыть предложение.","End the preview and clear the suggestion.");
         if(i==QuickBass)return detail?tr("Два совпавших периода разрешают ранние гармоники до 65% от заданной силы. На слайдах и аккордах проверь артефакты.","Two matching pitch estimates allow up to 65% of the selected strength early. Check slides and chords for artifacts."):tr("Помочь коротким басовым нотам.","Bring out short bass notes.");
+        if(i==MixView||(i<0&&page==4&&showMix&&vocal::eligible(p.num(RoleId))))
+            return detail?tr("Один и тот же фон. Слева исходный вокал, справа обработанный. Уровни выровнены. Показан наибольший рост, иначе самое заметное изменение.","Same backing. Input vocals on the left, level-matched processed vocals on the right. Largest rise first, otherwise largest change."):tr("Все лиды и даблы вместе. Меньше индекс — слабее пересечение. Это оценка, проверь на слух.","All leads and doubles together. Lower means less overlap. Check the estimate by ear.");
         if(i==ColourView)return detail?tr("Форма сравнивает доли 16 полос. 150 Гц показывает изменение доли верхней части спектра с поправкой на уровень.","Shape compares 16 band shares. HP 150 shows the level-matched change above the cutoff."):tr("Сравнить вход и выход последней проверки.","Compare input and output from the last Check.");
         if(i==Overlap)return tr("Посмотреть конкуренцию с голосом или бочкой.","Inspect competition with vocal or kick.");
         if(i<0&&page==4&&showTimbre&&p.timbreReady.load())return tr("Янтарная метка — самый заметный сдвиг. Измени предел на «Канале» и повтори проверку.","Amber marks the largest shift. Adjust Limit on Channel and repeat Check to compare.");
@@ -144,14 +244,29 @@ class View final:public AudioProcessorEditor,private Timer{
     }
     void timerCallback()override{repaint();}
     int find(Point<int> pt){for(int i=0;i<=Last;++i)if(hit[i].contains(pt))return i;return -1;}
-    void mouseMove(const MouseEvent&e)override{int i=find(e.getPosition());if(i!=hover){hover=i;entered=Time::getMillisecondCounter();repaint();}}
+    void mouseMove(const MouseEvent&e)override{int i=find(e.getPosition());
+        if(i<0&&p.num(RoleId)==Desk&&p.review.phase!=Review::Mismatch)
+            for(int j=0;j<p.review.series.count;j++)
+                if(Box(338+171*j,132,163,94).contains(e.getPosition()))i=-2-j;
+        if(i!=hover){hover=i;entered=Time::getMillisecondCounter();repaint();}}
     void mouseExit(const MouseEvent&)override{hover=-1;p.hearRelay=false;p.monitorRemoved=false;p.smallSpeaker=false;}
     void mouseDown(const MouseEvent&e)override{
         if(e.mods.isCtrlDown()&&e.mods.isShiftDown()&&e.mods.isLeftButtonDown()&&Box(26,46,140,30).contains(e.getPosition())){
             p.set(Language,1-p.num(Language));hover=-1;msg.clear();repaint();return;
         }
         int i=find(e.getPosition());if(i<0)return;msg.clear();
-        if(i>=PickRelay&&i<ResetRelay){relayBand=i-PickRelay;hover=-1;}
+        if(i==ChannelList){channelsOpen=!channelsOpen;offset=0;hover=-1;}
+        else if(i==PrevTracks||i==NextTracks){offset=std::max(0,offset+(i==PrevTracks?-4:4));hover=-1;}
+        else if(i>=RowId&&i<ZoneId){
+            const auto row=visible[i-RowId];
+            ScopedLock lock(registry().lock);
+            if(p.num(RoleId)!=Desk||!shownHouse||shownHouse!=p.num(Group))return;
+            for(auto* n:registry().nodes)if(n->number==row.id&&n->num(Group)==shownHouse&&
+                n->num(RoleId)==row.role&&phrase::eligible(row.role)){
+                n->set(PhraseLocal,1-n->num(PhraseLocal));break;
+            }
+        }
+        else if(i>=PickRelay&&i<ResetRelay){relayBand=i-PickRelay;hover=-1;}
         else if(i==ResetRelay){
             for(int base:{RelDepth0,RelRange0,RelAttack0,RelRelease0})p.set(base+relayBand,spec[base+relayBand].initial);
         }
@@ -167,7 +282,7 @@ class View final:public AudioProcessorEditor,private Timer{
             msg=p.clearLocal()?tr("Поправки сброшены. Возврат через Сравнить.","Sections cleared. Use Compare to restore."):tr("Заверши проверку.","Finish the current pass first.");
             hover=-1;
         }
-        else if(i==Overlap||i==ColourView){showTimbre=i==ColourView;hover=-1;}
+        else if(i==Overlap||i==ColourView||i==MixView){showTimbre=i==ColourView;showMix=i==MixView;hover=-1;}
         else if(i==Small){
             if(p.num(BasementOn)&&p.num(RoleId)>Off&&p.num(RoleId)<Desk&&std::min(p.get(Power),p.get(Limit))>0&&!p.capture.enabled.load()&&!p.audit.load())p.smallSpeaker=true;
             else msg=tr("Включи «Подвал», подними власть и заверши анализ.","Enable Basement, raise control and finish analysis.");
@@ -188,7 +303,7 @@ class View final:public AudioProcessorEditor,private Timer{
             msg=result==-6?tr("Позиция изменилась. Повтори захват без петли и перемотки.","Transport jumped. Repeat capture without looping or seeking."):result==-5?tr("Условия изменились. Повтори проверку.","Setup changed. Run Check again."):result<0?(result==-2?tr("Два пульта. Раздели дома.","Duplicate desks. Choose separate houses."):result==-4?tr("Нужны две активные дорожки и время DAW. Повтори «Слушать».","Need two active tracks and host time. Listen again."):tr("Проверь номер дома и роли дорожек.","Check house number and track roles.")):
                 label(i)+"   /   "+String(result)+tr(" дорожек"," tracks");
             hover=-1;
-        }else if(i==EnsembleOn||i==VocalAuto||i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn||i==QuickBass)p.set(i,1-p.get(i));
+        }else if(i==PhrasesOn||i==EnsembleOn||i==VocalAuto||i==Then||i==EqOn||i==CompOn||i==FieldOn||i==BladeOn||i==BladeKey||i==WhisperOn||i==WhisperLearn||i==PulseOn||i==PulseLearn||i==BasementOn||i==BasementLearn||i==RoomKey||i==YardLearn||i==QuickBass)p.set(i,1-p.get(i));
         else if(i==RoleId||i==Group||i==Scene||i==Band){
             PopupMenu m;for(int v=0;v<=spec[i].hi;++v)m.addItem(v+1,choice(i,v),true,p.num(i)==v);
             m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(hit[i])),[safe=Component::SafePointer<View>(this),i](int n){if(safe&&n)safe->p.set(i,float(n-1));});
@@ -206,7 +321,7 @@ class View final:public AudioProcessorEditor,private Timer{
 public:
     ~View()override{if(p.review.phase==Review::Playing)p.group(Node::Cancel);p.hearRelay=false;p.monitorRemoved=false;p.smallSpeaker=false;}
     View(Node& proc):AudioProcessorEditor(proc),p(proc){setSize(874,600);startTimerHz(12);}
-    void showPage(int n,bool timbre=false){page=n;showTimbre=timbre;}
+    void showPage(int n,bool timbre=false,bool mix=false){page=n;showTimbre=timbre;showMix=mix;}
     void paint(Graphics& g)override{
         en=p.num(Language);bool then=p.num(Then),desk=p.num(RoleId)==Desk;
         for(auto& b:hit)b={};
@@ -229,8 +344,25 @@ public:
         // Apartment silhouettes with meter-driven lit windows.
         g.setColour(light.withAlpha(.05f));g.fillRect(0,82,874,156);
         int peers=0,frames=N;float peak=0;
+        const bool listing=desk&&channelsOpen&&p.review.phase==Review::Idle;
+        if(shownHouse!=p.num(Group)){shownHouse=p.num(Group);offset=0;}
+        visible={};
         {ScopedLock lock(registry().lock);
-        for(auto* n:registry().nodes)if(n->num(Group)==p.num(Group)&&p.num(Group)&&n->num(RoleId)>0&&n->num(RoleId)<Desk){
+        for(auto* n:registry().nodes){
+            int role=n->num(RoleId);
+            if(!shownHouse||n->num(Group)!=shownHouse||role<=Off||role>=Desk)continue;
+            if(listing&&peers>=offset&&peers<offset+4){
+                auto& r=visible[peers-offset];
+                r.id=n->number;r.role=role;
+                r.amount=.01f*std::min(n->get(Power),n->get(Limit));
+                r.balance=n->get(Trim)*r.amount;
+                r.enabled=n->num(PhraseLocal)!=0;
+                r.returned=r.enabled&&r.amount>0?n->phraseMeter.load(std::memory_order_relaxed):0;
+                for(int k=0;k<B;k++){
+                    float cut=n->relayMeter[k].load(std::memory_order_relaxed);
+                    if(cut>r.cut){r.cut=cut;r.band=k;r.driver=n->relayDriver[k].load(std::memory_order_relaxed);}
+                }
+            }
             ++peers;frames=std::min(frames,n->capture.count.load());peak=std::max(peak,n->post.load());}}
         bool showBus=desk||p.num(RoleId)==Watch;
         bool showMap=!showBus&&page==0&&p.sections.any();
@@ -242,7 +374,14 @@ public:
                 g.setColour((lit?amber:light).withAlpha(lit?.57f:.095f));g.fillRect(x+6+11*u,246-h+y*15,6,7);
             }
         }
-        for(int j=0;j<2;++j){Path rail;rail.startNewSubPath(353,120+j*13);rail.quadraticTo(584,61+j*13,845,109+j*13);kc::trace(g,en,j,rail,11,dim.withAlpha(.28f));}
+        for(int j=0;j<2;++j){Path rail;
+            if(desk){
+                rail.startNewSubPath(265,121+j*12);rail.quadraticTo(385,81+j*12,516,105+j*12);
+            }else{
+                rail.startNewSubPath(353,120+j*13);rail.quadraticTo(584,61+j*13,845,109+j*13);
+            }
+            kc::trace(g,en,j,rail,desk?10:11,dim.withAlpha(.28f));
+        }
         if(showMap){
             int lo=2147483647,hi=-1;
             for(auto& a:p.timeline){
@@ -275,7 +414,14 @@ public:
             }
         }
         if(showBus){
+            if(desk)button(PhrasesOn,{526,89,146,31},label(PhrasesOn)+(p.num(PhrasesOn)?"  +":"  -"),p.num(PhrasesOn));
             if(desk)button(EnsembleOn,{680,89,162,31},label(EnsembleOn)+(p.num(EnsembleOn)?"  +":"  -"),p.num(EnsembleOn));
+            if(desk&&p.review.series.count&&p.review.phase!=Review::Mismatch){
+                #include "Series.inc"
+            }else if(desk&&(p.review.prediction.pick>=0||p.review.prediction.complete())&&p.review.phase!=Review::Mismatch&&
+                     (p.review.phase==Review::Offer||p.review.prediction.active)){
+                #include "Forecast.inc"
+            }else{
             const String names[]={"M  /  LUFS","S  /  LUFS","60 s  /  LUFS","Peak  /  dBTP",tr("Моно  /  дБ","Mono  /  dB")};
             float values[]={p.bus.moment.load(),p.bus.shortTerm.load(),p.bus.integrated.load(),p.bus.tp.load(),p.bus.fold.load()};
             for(int i=0;i<5;i++){
@@ -286,6 +432,7 @@ public:
                 g.setColour(dim.withAlpha(.18f));g.fillRect(x+7,204,82,4);
                 float f=i<3?sat((v+50)/50):i==3?sat((v+48)/48):sat((v+18)/18);
                 g.setColour(colour);g.fillRect(x+7,204,int(82*f),4);
+            }
             }
         }
         txt(tr("ДОМ  ","HOUSE  ")+String(p.num(Group))+"    /    "+String(peers)+tr(" дорожек"," tracks"),{28,98,300,25},18,light,Justification::centredLeft);
@@ -317,7 +464,9 @@ public:
         if(desk){
             auto& rv=p.review;
             bool available=p.hasForm()&&rv.phase==Review::Idle;
-            if(available&&mapOpen){
+            if(listing){
+                #include "Channels.inc"
+            }else if(available&&mapOpen){
                 auto& f=p.form;
                 auto stamp=[](int tick){
                     return String(tick/1500)+":"+String(tick/25%60).paddedLeft('0',2)+"."+String(tick%25*4).paddedLeft('0',2);
@@ -345,7 +494,14 @@ public:
                 txt(tr("Одинаковые буквы — похожее звучание","Matching letters mark similar textures"),{137,449,600,26},15,dim);
                 txt(stamp(finish),{747,449,100,26},15,dim,Justification::centredRight);
             }else{
-            dial(Space,133,417,76);dial(Motion,318,420,64);dial(Seed,495,422,54);
+            if(rv.phase==Review::Mismatch&&rv.offset.visible()){
+                #include "RangePanel.inc"
+            }else if(rv.phase==Review::Better||rv.phase==Review::Saved||rv.phase==Review::Declined||
+               (rv.phase==Review::Mismatch&&rv.busVerdict==BusPass::Verdict::Timing)){
+                #include "BusReview.inc"
+            }else{
+                dial(Space,133,417,76);dial(Motion,318,420,64);dial(Seed,495,422,54);
+            }
             if(available)button(MapToggle,{634,402,180,34},label(MapToggle));
             else if(rv.phase==Review::Idle){
             txt(tr("Слушать  →  проиграть фрагмент","Listen  →  play a section"),{590,388,267,27},16,light);
@@ -353,17 +509,28 @@ public:
             }else{
                 g.setColour(Colours::black.withAlpha(.19f));g.fillRoundedRectangle(584,368,263,111,6);
                 bool done=rv.phase==Review::Better||rv.phase==Review::Declined||rv.phase==Review::Saved;
-                String heading=rv.phase==Review::Offer?tr("Пробная уступка","Trial yield"):
+                String heading=rv.phase==Review::Playing&&rv.prediction.active?tr("Проверка прогноза","Verify prediction"):
+                  rv.phase==Review::Playing&&rv.series.count?tr("Серия  ","Series  ")+String(rv.series.done+1)+" / "+String(rv.series.count):
+                  rv.phase==Review::Better&&rv.series.winner>=0?tr("Выбрана проба  ","Selected trial  ")+String(rv.series.winner+1):
+                  rv.phase==Review::Offer&&rv.prediction.noPick()?tr("Нет рекомендации","No recommendation"):
+                  rv.phase==Review::Offer?tr("Пробная уступка","Trial yield"):
                   rv.phase==Review::Playing?tr("Проба · повтори фрагмент","Trial · replay section"):
                   rv.phase==Review::Better?tr("Конкуренция снизилась","Less overlap"):
-                  rv.phase==Review::Declined?tr("Оставить как есть","Keep original"):
+                  rv.phase==Review::Declined?(rv.series.count?tr("Все пробы отклонены","All trials declined"):trialReason(rv.finding,rv.busVerdict)):
                   rv.phase==Review::Saved?tr("Применено","Applied"):
-                  rv.phase==Review::Mismatch?tr("Проходы различаются","Passes differ"):tr("Нет поправок","No suggestion");
+                  rv.phase==Review::Mismatch?mismatchTitle():tr("Нет поправок","No suggestion");
                 txt(heading,{590,373,251,24},17,rv.phase==Review::Declined||rv.phase==Review::Mismatch?amber:light);
-                if(rv.target>=0&&rv.phase!=Review::Mismatch){
+                if(rv.phase==Review::Mismatch){
+                    String who=rv.issueId?tr("Дорожка #","Track #")+String(rv.issueId):String();
+                    if(rv.series.count)who+=tr("   Замеров ","   Measured ")+String(rv.series.done)+" / "+String(rv.series.count);
+                    txt(who,{589,397,253,22},15,paper);
+                    txt(rv.canRetry()?tr("Повтори пробу","Retry trial")+String("  ")+String(rv.to,1)+" %":
+                        tr("Начни новую проверку","Run a new Check"),{589,423,253,24},16,light);
+                    txt(tr("Звук не сохранён","Trial not saved"),{589,447,253,22},15,dim);
+                }else if(rv.target>=0){
                     txt(choice(RoleId,rv.role)+"   #"+String(rv.baseline[rv.target].id)+"   /   "+choice(Band,rv.band)+" Hz",{589,397,253,22},15,paper);
                     txt(tr("Уступка   ","Yield   ")+String(rv.from,1)+String::fromUTF8(" → ")+String(rv.to,1)+" %",{589,422,253,22},15,dim);
-                    String m=choice(RoleId,rv.role==Bass?Kick:Lead)+"  /  RMS   "+String(rv.score,3);
+                    String m=choice(RoleId,rv.role==Bass?Kick:Lead)+"  /  RMS   "+String(rv.score,rv.phase==Review::Offer?4:3);
                     if(done)m+=String::fromUTF8(" → ")+String(rv.trial,3);
                     txt(m,{588,446,255,24},16,light);
                 }else{
@@ -372,10 +539,19 @@ public:
                 }
             }
             }
-            button(Count+5,{27,499,156,34},label(Count+5));
-            button(Count+6,{193,499,156,34},label(Count+6));
-            if(available&&mapOpen)txt(tr("Задай этот интервал в DAW и пройди проверку.","Set this range in your DAW and run Check."),{361,499,487,34},15,dim);
-            else if(rv.phase==Review::Idle)txt(tr("Повтори фрагмент. Результат на вкладке «Слух».","Replay the section. See Ear on each track."),{361,499,487,34},15,dim);
+            int firstButton=rv.phase==Review::Offer&&rv.prediction.pick>=0?PredictButton:Count+5;
+            button(firstButton,{27,499,156,34},label(firstButton),firstButton==PredictButton);
+            int resultButton=(rv.phase==Review::Offer||rv.canExtend())?SeriesButton:Count+6;
+            if(rv.canRetry())button(RetryButton,{193,499,156,34},label(RetryButton),true);
+            else if(rv.phase!=Review::Mismatch)button(resultButton,{193,499,156,34},label(resultButton));
+            if(rv.phase==Review::Idle){
+                button(ChannelList,{359,499,157,34},listing?tr("Назад","Back"):tr("Дорожки","Tracks"),listing);
+                if(listing){
+                    if(offset>0)button(PrevTracks,{565,499,62,34},"<");
+                    txt(String(peers?offset+1:0)+" – "+String(std::min(offset+4,peers))+" / "+String(peers),{630,499,144,34},16,dim);
+                    if(offset+4<peers)button(NextTracks,{782,499,65,34},">");
+                }else txt(available&&mapOpen?tr("Выдели интервал в DAW и проверь.","Select this range in your DAW and check."):tr("Повтори фрагмент. Открой «Слух».","Replay the section. Open Ear."),{528,499,319,34},15,dim);
+            }
             else{
                 if(rv.phase==Review::Offer||rv.phase==Review::Better){
                     int cmd=rv.phase==Review::Offer?Count+7:Count+8;
@@ -384,6 +560,8 @@ public:
                 button(Count+9,{525,499,156,34},label(Count+9));
                 if(rv.target>=0&&rv.phase!=Review::Mismatch)
                     txt(String(rv.first*.04,2)+String::fromUTF8(" – ")+String(rv.end*.04,2)+" s",{687,498,162,35},15,amber);
+                else if(rv.phase==Review::Mismatch&&rv.offset.visible())
+                    txt(String(rv.offset.rate)+tr(" Гц"," Hz"),{688,499,159,34},15,dim);
                 else txt(tr("При равном RMS","RMS matched"),{688,499,159,34},15,dim);
             }
         }else if(page==0){

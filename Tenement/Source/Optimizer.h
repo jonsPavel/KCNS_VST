@@ -2,6 +2,7 @@
 #include "Core.h"
 #include "RoleBalance.h"
 #include "Ensemble.h"
+#include "Phrases.h"
 #include "DrumKey.h"
 
 // Called by Build, never by processBlock. All stored energies are linear powers.
@@ -20,6 +21,11 @@ struct Window {
         return role==Lead?lead:role==Kick?kick:role==Bass?bass:bed;
     }
 };
+inline float keyActivity(const Frame& f,float rms){
+    float framePower=0;for(float x:f.e)framePower+=x;
+    float u=sat((framePower/(rms*rms+1.e-15f)-.001f)/.03062f);
+    return u*u*(3.f-2.f*u);
+}
 inline bool valid(const Stats& a){
     return a.n>0 && a.role>Off && a.role<Desk && a.level>1.e-7f && std::isfinite(a.level);
 }
@@ -76,9 +82,11 @@ inline float evaluate(const Stats& a,const Lane& lane,const std::vector<Window>&
     const bool build=fit&&!focus&&a.amount>0;
     std::vector<Bands> activity(build?a.n:0);
     std::vector<Quarters> gates(build?a.n:0);
-    Bands burden{};
-    std::array<float,3> conflict{},support{};
-    float cost=0,total=0;
+    // Up to 225,000 weighted terms per track. Accumulating in float can
+    // move a repeated scene across the 0.002 review tolerance.
+    std::array<double,B> burden{};
+    std::array<double,3> conflict{},support{};
+    double cost=0,total=0;
     for(int i=0;i<a.n;++i){
         auto& w=mix[lane.index[i]];
         auto& key=low?w.kick:w.lead;
@@ -125,16 +133,17 @@ inline float evaluate(const Stats& a,const Lane& lane,const std::vector<Window>&
         // Static EQ is reserved for persistent collisions. Avoid carving a
         // sustained bass for a short kick, or cutting untouched registers.
         for(int r=0;r<3;++r){
-            float share=conflict[r]/(support[r]+1.e-12f);
-            float relevance=sat(support[r]/(.20f*total));
+            float share=float(conflict[r]/(support[r]+1.e-12));
+            float relevance=sat(float(support[r]/(.20*total)));
             p.eq[r]=-(low?.70f:1.85f)*relevance*sat((share-.21f)/.53f);
         }
         if(burden[p.band]>.008f*total){
             // Search six reductions plus bypass. Penalise pumping and damage
             // to drum attacks. Unmatched times are explicitly dry.
-            float best=1.e30f;
+            double best=1.e30;
             for(int step=0;step<=6;++step){
-                float d=.1f*step,loss=0,last=0;
+                float d=.1f*step,last=0;
+                double loss=0;
                 for(int i=0;i<a.n;++i){
                     for(float presence:gates[i]){
                     float z=activity[i][p.band]*presence,cut=z*d*sat(a.amount);
@@ -161,12 +170,15 @@ inline float evaluate(const Stats& a,const Lane& lane,const std::vector<Window>&
             }
         }
     }
-    return sat(cost/(total+1.e-12f));
+    return sat(float(cost/(total+1.e-12)));
 }
+// Optional command-thread snapshot for evaluating changes to a measured mix.
+struct Observation {std::vector<Window> mix;std::vector<Lane> lanes;};
 #include "RelayBuild.h"
+#include "PhraseBuild.h"
 } // namespace collective
 
-inline std::vector<Plan> optimise(const std::vector<Stats>& data,bool useEnsemble=false){
+inline std::vector<Plan> optimise(const std::vector<Stats>& data,bool useEnsemble=false,bool usePhrases=false,collective::Observation* observed=nullptr){
     using namespace collective;
     std::vector<Plan> plans(data.size());
     std::vector<Lane> lanes(data.size());
@@ -198,10 +210,8 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data,bool useEnsembl
             // Ignore key tails below -30 dB relative to active RMS.
             // Smoothly reach full salience at -15 dB.
             if(a.role==Kick||a.role==Lead){
-                float framePower=0;for(float x:f.e)framePower+=x;
-                float u=sat((framePower/(levels[j].rms*levels[j].rms+1.e-15f)-.001f)/.03062f);
                 auto& value=a.role==Kick?mix[pos].hitActivity:mix[pos].vocalActivity;
-                value=std::max(value,u*u*(3.f-2.f*u));
+                value=std::max(value,keyActivity(f,levels[j].rms));
             }
             lane.peak=std::max(lane.peak,f.peak);
             lane.coherence+=std::clamp(f.correlation,-1.f,1.f);
@@ -230,9 +240,14 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data,bool useEnsembl
     }
     for(size_t j=0;j<data.size();++j)if(valid(data[j]))
         plans[j].riskBefore=evaluate(data[j],lanes[j],mix,&plans[j]);
+    if(observed){
+        observed->mix=std::move(mix);observed->lanes=std::move(lanes);
+        return plans; // only riskBefore is requested by the review
+    }
     if(useEnsemble)ensemble::fit(data,levels,times,plans);
     drumkey::apply(data,plans);
     relay::build(data,lanes,levels,times.size(),plans);
+    if(usePhrases)buildPhrases(data,lanes,times,levels,plans);
     // Estimate the combined result after all simultaneous controls. This
     // intentionally omits downstream non-linear processing and phase sums.
     for(auto& w:mix){w.lead={};w.bed={};w.kick={};w.bass={};}
@@ -259,7 +274,8 @@ inline std::vector<Plan> optimise(const std::vector<Stats>& data,bool useEnsembl
                     g2[j]+=.25f*g*g;
                 }
             }
-            for(int k=0;k<16;++k)group[k]+=e[k]*gain[k]*g2[broad[k]];
+            float restore=(!a.phraseEnabled||p.phrase.empty())?1.f:power(q*p.phrase[i]);
+            for(int k=0;k<16;++k)group[k]+=e[k]*gain[k]*g2[broad[k]]*restore;
         }
     }
     for(size_t j=0;j<data.size();++j)if(valid(data[j]))

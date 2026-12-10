@@ -1,10 +1,64 @@
-# KillingCNS · Tenement 0.12.9
+# KillingCNS · Tenement 0.31.0
+
+## Long passages
+
+Build and Review now accumulate competition scores in double precision. Repeating the same material over a long selection is less likely to change a recommendation through rounding. Existing saved settings are preserved. Rebuilding can change decisions near a threshold.
+
+## Short mono losses
+
+Place Desk last on the stereo mix bus. Run Check and Result, then audition a proposed trial over the same range and press Result again. A trial can now be rejected for a local mono loss above 3 dB over a 200 ms window. Windows start every 50 ms. Desk also checks the last full window together with any remaining samples. The panel shows the actual window duration in milliseconds. The time marked + is relative to the start of Check. When the panel says “Mono · local”, only the mono column is windowed. Peak and RMS cover the full pass. Quiet windows are excluded. Check the indicated spot by ear in mono.
+
+## Vocal overlap
+
+Group a Desk, a Lead and at least one backing track (Guitar, Synth, Drums or FX). Include any Doubles. Press Check on Desk, play the same passage on all tracks without changing settings, stop and press Result. Open the Vocal tab next to Timbre on a Lead or Double.
+
+Both columns use the same processed backing. Only the vocals switch from input to level-matched output for analysis. A rise above 0.003 flags a track to audition. The report leaves the mix untouched. Repeat Check after changing settings.
+
+Automating Authority or Local limit to zero lets the processing fade out. Allow the fade to settle before comparing the dry audio. This does not add plug-in latency.
+
+## Desk / Sample positions
+
+If a replay starts or ends at a different sample, Desk shows both ranges when valid host positions are available. Start is inclusive and End is exclusive. Add each Correction to the corresponding replay position. Negative means earlier, positive means later. Equal corrections mean you can move the selection without resizing it. Restore the range in your DAW before pressing Retry.
+
+Positions come from playback callbacks. They may differ from the visible selection. If only the bus differs, check bus timing and routing. Missing or discontinuous positions cannot give reliable corrections. The timing check works with tracks alone and does not change the 40 ms analysis grid.
+
+## Desk / Retry
+
+If a trial could not be measured, restore the original DAW selection and source material. Press Retry, play in real time, stop and press Result. Retry repeats the current depth and keeps completed measurements, including rejected trials. It works with Try, Predict, Series and Two more. Check starts over. Settings, track membership and sample rate must match. Leave routing and upstream processing unchanged throughout the comparison.
+
+## Desk / Measured trials
+
+After a single replay, a declined trial shows its first failed check. Move the pointer off the controls for details. Hover over each rejected Series card to inspect its own measurement even if another trial won. Two more preserves the first measurement. The bus panel shows the winner or the last replay if all three failed.
+
+A track ID indicates a lead or kick whose overlap rose by more than 0.003. Little benefit means the level-matched score failed to drop by 0.002. No raw gain means the actual-level score failed to drop. Other checks protect track level, tone and attacks. The displayed reason is a measurement of the replay. A prediction alone cannot authorize Keep.
+
+## Desk / No recommendation
+
+When all three estimates fall outside the limits, the cards explain why. Loss indicates a predicted track level drop over 1.25 dB. More overlap indicates an increase of at least 0.002 in the competition score. Little benefit means the improvement is too small or the predicted change is negligible. Dismiss keeps the original sound. Try and Series ×3 remain available for measurement. The absence of estimates, for example with an active external key, is a separate case.
+
+## Desk / Predict ×1
+
+After Build, press Check, play a section, stop and press Result. If Predict ×1 appears, Desk has estimated three Yield settings and highlighted one for verification. Press Predict ×1, play the same section once more without looping, stop and press Result. Only the selected card gets a measured score. Keep section saves a passing change. To compare all three after a pass or a rejection, press Two more before saving. Replay the same range twice, stopping and pressing Result each time. The original measured trial keeps its score and any veto. Use Retry for a timing mismatch and a fresh Check after setup changes. An active external key on the target disables forecasting. Estimates cannot predict phase, clipping or other plug-ins on the bus.
+
+## Desk / Series ×3
+
+After Build, press Check, play the range, stop and press Result. If Desk offers a trial, choose Series ×3 or the original single Try. For a series, keep Desk open and replay the exact same range three times in real time. Stop and press Result after each replay. Desk arms the next depth automatically. Do not loop, change the routing or automate the settings during a comparison.
+
+The cards show Yield and a level-matched overlap estimate. Lower scores indicate less estimated competition. A failed trial cannot win. Among passing trials within 0.002 of the minimum, Desk prefers the lighter cut. The bus panel shows the selected replay, or the last attempt if all fail. Without a bus signal on both passes the decision covers tracks only. Keep section commits the selection. Dismiss abandons the comparison. Compare toggles a committed change. The temporary trials are not stored in your session.
+
+## Bus check
+
+Place Desk after the tracks on the mix bus. After Build, press Check, play the section, stop and press Result. If offered, press Try, replay exactly the same range in real time, stop and press Result again. The left panel shows the original and trial peak estimates, RMS and mono fold change over the entire Desk pass. New or worse overload, a drop in mono compatibility over 1 dB, an RMS shift over 1.25 dB or a crest change over 1.5 dB can veto a suggestion. These thresholds are experimental. Keep section still requires your click. If both passes lack a bus signal, the panel says Tracks only and the original track checks apply. Check does not measure processors placed after Desk.
+
+Open Desk → Tracks during playback. Each page lists four linked instances by role and current instance number. Balance and Return are gain targets scaled by the track’s effective Authority. Click Return for Guitar or Synth to bypass or restore the saved curve without rebuilding. Band and Cut show the strongest band reduction at the end of the latest block. Driver identifies the active Relay role when known. A dash can also mean release or an external key. Back returns to the usual view. The track switch is saved on the channel and remains in effect across builds.
+
+On Desk, enable Phrases before Build. After at least 160 ms of playing with the lead, Guitar and Synth can recover up to 2 dB of negative Balance in vocal gaps of 400 ms or longer, including the opening solo. A Double active for at least four consecutive 40 ms frames holds back the return. Each Double is checked independently. A sustained vocal passage sets a minimum reference level to keep long low-level tails from holding the instruments down. For quiet replies of 160 ms to 2 s, Phrases also looks for a rise of about 4 dB above a steady background followed by a return to that background. A burst concentrated in the lowest band is less likely to hold back the return. This analysis does not remove hum from the audio. Other noise bursts can still trigger the check. Compare especially low notes with few harmonics. Audition soft lines with Compare. Assign the Double role before Listen and rebuild to update older curves. Phrases defaults to off. Disable it and rebuild to remove the curve, or use Compare to recall the previous mix. Save a separate project copy for rollback. Version 0.12.9 cannot read state format 12.
 
 Enable Ensemble on Desk before Build to fit static Balance from overlapping roles. Off by default. Rebuild after changing the switch. Use Compare for the previous snapshot.
 
-On Lead or Double, enable Vocal Auto on the Breath page before Listen. Stop and Build on Desk. This can override both Breath and Whisper, including switching both off. Compare restores the previous snapshot. Turning Vocal Auto off keeps the settings. Drag the dB control for makeup gain.
+On Lead or Double, enable Vocal Auto on the Breath page before Listen. Stop and Build on Desk. This can override both Breath and Whisper, including switching both off. The Breath page shows the selected order. With Whisper first, de-essing runs ahead of the Glass, Breath, Courtyard, Blade and Basement stages. The saved order remains active on Lead and Double when you disable Vocal Auto. Older versions ignore this order flag. Compare restores the previous snapshot. Turning Vocal Auto off keeps the settings. Drag the dB control for makeup gain.
 
-Listen and Build now cover up to ten minutes per continuous pass. Stop playback before Build. Save a project copy first. Older versions cannot load state format 11. The loudness meter retains its 60-second window.
+Listen and Build now cover up to ten minutes per continuous pass. Stop playback before Build. Save a project copy first. The loudness meter retains its 60-second window.
 
 In Relay, click the frequency above a meter, then drag Depth, Range, Attack or Release. Shift gives fine adjustment. Reset restores the four defaults on the selected band. The lower On button toggles its learned cuts. External Key stays independent.
 
@@ -37,7 +91,7 @@ The map covers at most 10 minutes shared by active tracks. Avoid seeks and loops
 
 After Build, run Check on the same passage, stop and press Result. If Desk suggests a change, find the track by role and instance number. Try arms a temporary increase in Yield on the learned band. Keep Desk open, replay the exact passage in real time, stop and press Result again. This ends the preview. Dismiss cancels it. Avoid real-time recording during a trial.
 
-Desk compares overlap with and without per-track RMS compensation in the calculation. Ear shows the uncompensated reading. Keep section writes an offset only on eligible map frames inside the displayed time range. The main Yield control keeps its value. Previously corrected frames are skipped. The last incomplete analysis frame and a partial starting frame are excluded. Compare recalls the prior state. If passes differ, check timing, automation and source changes, then run a fresh Check. The feature needs a linked lead and backing or kick and bass with a learned curve.
+Desk compares overlap with and without per-track RMS compensation in the calculation. Ear shows the uncompensated reading. Keep section writes an offset only on eligible map frames inside the displayed time range. The main Yield control keeps its value. Previously corrected frames are skipped. The last incomplete analysis frame and a partial starting frame are excluded. Compare recalls the prior state. If passes differ, check timing, automation and source changes, then use Retry when available. The feature needs a linked lead and backing or kick and bass with a learned curve.
 
 ## Local yield on Channel
 

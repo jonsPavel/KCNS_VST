@@ -46,7 +46,7 @@ struct Whisper {
         std::nth_element(levels.begin(),levels.begin()+k,levels.begin()+n);
         return std::clamp(10.f*std::log10(levels[k])-8.f,-46.f,-16.f);
     }
-    void process(float& l,float& r,float amount,const WhisperConfig& cfg,bool audition){
+    void process(float& l,float& r,float amount,const WhisperConfig& cfg,bool audition,bool deferMonitor=false){
         bool active=cfg.on&&amount>0;
         if(!active&&idle)return;
         idle=false;
@@ -77,7 +77,8 @@ struct Whisper {
         mix+=std::clamp(dest-mix,-ramp,ramp);
         // Complementary difference audition, with a short crossfade.
         float dl=x*cut,dr=y*cut;
-        l=(l-dl)*(1-mix)+dl*mix;r=(r-dr)*(1-mix)+dr*mix;
+        if(deferMonitor){l-=dl;r-=dr;}
+        else {l=(l-dl)*(1-mix)+dl*mix;r=(r-dr)*(1-mix)+dr*mix;}
         if(!active&&cut==0&&mix==0)reset();
     }
 };

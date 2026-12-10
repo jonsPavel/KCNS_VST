@@ -12,5 +12,5 @@ int main(int argc,char**argv){
     }
     probe.finish();auto d=probe.result(1);
     std::cout<<"choice "<<d.id<<" frames "<<d.frames<<" HF "<<d.bright<<" spread "<<d.spread<<"\n";
-    for(int k=0;k<7;k++)std::cout<<k<<" contrast "<<d.contrast[k]<<" focus "<<d.focus[k]<<" spill "<<d.spill[k]<<" loss "<<d.loss[k]<<" score "<<d.merit[k]<<"\n";
+    for(int k=0;k<vocal::paths;k++)std::cout<<k<<" contrast "<<d.contrast[k]<<" focus "<<d.focus[k]<<" spill "<<d.spill[k]<<" loss "<<d.loss[k]<<" score "<<d.merit[k]<<"\n";
 }

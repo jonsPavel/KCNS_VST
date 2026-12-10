@@ -17,6 +17,7 @@ struct BusMeter {
     float ring[2][24]{},kernel[3][24]{};
     double bins[30]{},gate[597]{},power=0,mono=0,stereo=0;
     int at=0,filled=0,head=0,num=0,pos=0,n=0,hop=4800;
+    double totalStereo=0,totalMono=0;
     float high=0;
     std::atomic<float> moment{-200},shortTerm{-200},integrated{-200},tp{-200},fold{-200};
     void reset(){
@@ -24,7 +25,7 @@ struct BusMeter {
         for(auto& z:hp)z.x=z.y=0;
         for(auto& a:ring)for(float& v:a)v=0;
         for(double& v:bins)v=0;
-        at=filled=head=num=pos=n=0;power=mono=stereo=high=0;
+        at=filled=head=num=pos=n=0;totalMono=totalStereo=power=mono=stereo=high=0;
         moment=shortTerm=integrated=tp=fold=-200;
     }
     void prepare(double fs){
@@ -64,6 +65,7 @@ struct BusMeter {
         bins[at]=power/n;at=(at+1)%30;filled=std::min(30,filled+1);
         tp=high>0?20*std::log10(high):-200;
         fold=stereo>1.e-12?float(10*std::log10(std::max(1.e-10,mono/stereo))):-200.f;
+        totalStereo+=stereo;totalMono+=mono;
         power=mono=stereo=0;n=0;
         if(filled<4)return;
         double e=0;for(int i=1;i<=4;++i)e+=.25*bins[(at+30-i)%30];

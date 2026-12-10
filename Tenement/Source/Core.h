@@ -107,6 +107,7 @@ struct Capture{
 };
 struct Stats{
     float amount=1;
+    bool phraseEnabled=true;
     std::vector<Frame> f=std::vector<Frame>(LegacyFrames);
     int role=0,n=0;
     float level=0;
@@ -136,6 +137,7 @@ struct Plan{
     std::vector<uint32_t> fine=std::vector<uint32_t>(N);
     std::vector<uint64_t> voice;
     std::vector<RelayFrame> relay;
+    std::vector<float> phrase; // dB returned per captured frame, independent of Relay
 };
 inline float sat(float x){return std::clamp(x,0.f,1.f);}
 #include "Voice.h"

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Tenement VERSION 0.12.9 LANGUAGES C CXX)
+project(Tenement VERSION 0.31.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(JUCE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../DspLab/Lab2/deps/juce/JUCE-8.0.6" CACHE PATH "JUCE root")
 add_subdirectory("${JUCE_PATH}" juce)
@@ -9,5 +9,9 @@ juce_add_plugin(Tenement COMPANY_NAME "KillingCNS" PLUGIN_MANUFACTURER_CODE KiCN
 target_sources(Tenement PRIVATE Source/Plugin.cpp)
 target_link_libraries(Tenement PRIVATE juce::juce_audio_processors)
 
-
-
+# JUCE 8.0.6 omits the version metadata input from the Windows resource rule.
+if(WIN32 AND TARGET Tenement_rc_lib)
+    get_target_property(generated Tenement JUCE_GENERATED_SOURCES_DIRECTORY)
+    get_target_property(metadata Tenement JUCE_INFO_FILE)
+    add_custom_command(OUTPUT "${generated}/Tenement_resources.rc" APPEND DEPENDS "${metadata}")
+endif()

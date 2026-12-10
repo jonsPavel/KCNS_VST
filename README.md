@@ -8,15 +8,19 @@ Windows x64 · C++20 · JUCE 8.0.6 · исследования C++ / Rust / Pyth
 
 ![Chaos — Разлом](References/Chaos/RU1.png)
 
-## Tenement 0.12.9
+## Tenement 0.31.0
+
+[Ассистент сведения](Tenement/) · [Сборка](Tenement/ENVIRONMENT.md) · [Ядро и математика](Tenement/Core-0310.md) · [План](Tenement/ROADMAP.md)
+
+Пульт сравнивает обработку инструментов и вокала, проверяет пики и потери при сложении в моно. В версии 0.31.0 исправлено накопление ошибки при анализе длинных фрагментов. Сборка Windows x64 прошла Steinberg Validator и pluginval. Проверка в FL Studio на реальных многодорожечных проектах остаётся открытой.
 
 [Состояние и восстановление](Tenement/STATUS.md) · [Ensemble](Tenement/QA/Ensemble/README.md) · [Vocal Auto](Tenement/QA/Vocal/README.md)
 
-## Tenement 0.12.7
+### Предыдущие этапы Tenement
 
 [Анализ до 10 минут и перенос состояния](Tenement/QA/Long/README.md)
 
-[Relay и его параметры](Tenement/QA/Controls/README.md) · [План разработки](Tenement/Tenement-Roadmap-0126.md) · Проверено автономное ядро. Сборка Windows VST3 требует проверки.
+[Relay и его параметры](Tenement/QA/Controls/README.md) · [План разработки](Tenement/Tenement-Roadmap-0126.md) · История разработки до 0.12.7.
 
 [Multitrack mixing assistant](Tenement/) · [Quick start](Tenement/Quickstart.md) · [DSP and tests](Tenement/Timbre-090.md)
 

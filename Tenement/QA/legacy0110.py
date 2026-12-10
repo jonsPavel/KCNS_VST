@@ -28,7 +28,3 @@ delta=np.max(abs(render(True)-render(False)))
 print("legacy max delta",delta)
 assert delta<1.e-5
 print("PASS 0.11.0 recall")
-
-
-
-

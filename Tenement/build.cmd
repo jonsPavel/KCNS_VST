@@ -10,7 +10,3 @@ cmake -S . -B release -G "Visual Studio 17 2022" -A x64 || exit /b 1
 cmake --build release --config Release --target Tenement_VST3 -- /m:1 /nr:false || exit /b 1
 if errorlevel 1 exit /b 1
 xcopy /e /i /y "release\Tenement_artefacts\Release\VST3\Tenement.vst3" "Dist\Tenement.vst3" >nul
-
-
-
-

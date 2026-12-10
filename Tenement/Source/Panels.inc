@@ -6,8 +6,15 @@ auto line=[&](float x,float y,float xx,float yy,float alpha=.18f){
 const int x0=38,y0=380,gw=405,gh=130;
 g.setColour(Colours::black.withAlpha(.2f));g.fillRoundedRectangle(26,367,430,171,6);
 if(page==4){
-    button(Overlap,{475,369,182,30},label(Overlap),!showTimbre);
-    button(ColourView,{665,369,182,30},label(ColourView),showTimbre);
+    bool vocals=vocal::eligible(p.num(RoleId));
+    button(Overlap,{475,369,vocals?137:182,30},label(Overlap),!showTimbre&&!(vocals&&showMix));
+    button(ColourView,{vocals?619:665,369,vocals?101:182,30},label(ColourView),showTimbre);
+    if(vocals)button(MixView,{727,369,120,30},label(MixView),showMix);
+    if(vocals&&showMix){
+        #include "VocalMixPanel.inc"
+        txt(help(hover,Time::getMillisecondCounter()-entered>=5000),{26,545,823,39},15,amber,Justification::centredLeft);
+        return;
+    }
 }
 if(page!=3&&page!=8&&!(page==4&&showTimbre)){
     for(int i=0;i<5;i++)line(x0,y0+i*gh*.25f,x0+gw,y0+i*gh*.25f);
@@ -52,14 +59,18 @@ if(page==1 || page==2){
         dial(Thresh,550,457,73);dial(Ratio,689,458,58);
         txt("GR",{759,421,84,21},14,dim);txt(String(p.reduction.load(),1)+" dB",{755,448,92,28},18,amber);
         int id=p.lastVocal.load();
+        auto first=tr("Шёпот → Вдох","Whisper → Breath");
+        auto last=tr("Вдох → Шёпот","Breath → Whisper");
         String status=tr("Атака 6 мс    /    Возврат 110 мс","Attack 6 ms    /    Release 110 ms");
         if(p.num(VocalAuto)){
             if(!vocal::eligible(p.num(RoleId)))status=tr("Выбери Лид или Дабл","Choose Lead or Double");
+            else if(id<0&&p.earlyWhisper.load())status=first;
             else if(id<0)status=tr("Слушать и Собрать · нужно больше голоса","Listen + Build · need active vocal");
             else if(!id)status=tr("Сборка · оставлен обход","Build · bypass retained");
-            else status=String("Build  ")+(vocal::breath(id).comp?"Breath ":"")+(vocal::whisper(id).on?"Whisper ":"")+
+            else status=(vocal::whisperFirst(id)?first:id==3||id==6?last:vocal::breath(id).comp?tr("Вдох","Breath"):tr("Шёпот","Whisper"))+
                  " / Dyn "+String(p.trialContrast.load(),1)+" / HF "+String(p.trialFocus.load(),1)+" dB";
         }
+        if(!p.num(VocalAuto)&&p.earlyWhisper.load()&&vocal::eligible(p.num(RoleId)))status=first;
         txt(status,{472,514,375,22},14,dim);
     }
 }else if(page==3){
